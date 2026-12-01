@@ -92,9 +92,16 @@ app, mixing unrelated traffic. Changed to `"logos-forum"`
       whether `delivery_module`'s live node actually comes up and exchanges
       messages, which needs either more build time/resources or a machine
       with nwaku already built.
-- [ ] Basecamp GUI loadable with local build instructions — build via Nix
-      works in isolation (Docker container); loading the built artifact in an
-      actual Basecamp install is not yet verified.
+- [~] Basecamp GUI loadable with local build instructions — `nix build .#lgx`
+      produces a correctly-structured portable module artifact (verified by
+      extracting it: `manifest.json` with the right name/dependencies/hashes,
+      a `linux-arm64-dev` variant containing `logos_forum_plugin.so` +
+      `qml/Main.qml` + `qml/WebResources.js`, no vendored dependency
+      binaries — Basecamp supplies `delivery_module`/`storage_module`/
+      `keystore_signer` separately). What's unverified is actually loading
+      this artifact into a real Basecamp install, which this environment
+      doesn't have (building Basecamp itself is a comparably heavy
+      from-source compile to the nwaku issue above).
 - [ ] Served pre-built in a Logos module catalog — not yet done.
 - [x] CI green on default branch — [nix build on push/PR](https://github.com/lgahdl/logos-forum/actions), passing.
 - [ ] Narrated video demo — not yet recorded.
