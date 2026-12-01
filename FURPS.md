@@ -82,8 +82,16 @@ app, mixing unrelated traffic. Changed to `"logos-forum"`
 - [x] Considered privacy implications of a stable identity vs. rotation — see
       Reliability/Usability notes below; rotation is manual (switch or delete
       an account) rather than automatic, a deliberate choice (see Usability).
-- [ ] Testnet 0.4 end-to-end — pending verification (`nix run` two-instance
-      test, then a real Basecamp load).
+- [ ] Testnet 0.4 end-to-end — attempted and currently blocked by environment,
+      not code: `nix run` (the standalone two-instance dev harness) compiles
+      the entire nwaku/Nim networking stack from source (no public binary
+      cache for it), which did not complete even after ~47 minutes in the
+      sandboxed Docker-on-macOS build environment this was developed in — see
+      Performance below. The module itself (the part under this RFP's control)
+      builds and passes CI on a real Linux runner; what's unverified is
+      whether `delivery_module`'s live node actually comes up and exchanges
+      messages, which needs either more build time/resources or a machine
+      with nwaku already built.
 - [ ] Basecamp GUI loadable with local build instructions — build via Nix
       works in isolation (Docker container); loading the built artifact in an
       actual Basecamp install is not yet verified.
@@ -125,10 +133,21 @@ before being claimed as working, not just present in the code.
 
 ### Performance
 
-Not yet measured. The engine subscribes to exactly two content topics
-(topics + replies, unbucketed) rather than per-document topics, which is a
-deliberate choice to receive every post in the forum rather than flood
-many narrow topics.
+Not yet measured at the application level. The engine subscribes to exactly
+two content topics (topics + replies, unbucketed) rather than per-document
+topics, which is a deliberate choice to receive every post in the forum
+rather than flood many narrow topics.
+
+One measured data point, about the *build* rather than the app: `nix build`
+(the module artifact CI validates) completes in minutes using cache.nixos.org
+binaries for Qt/etc. `nix run` (the standalone dev harness that bundles a
+*real running* `delivery_module` node for local two-instance testing) is far
+heavier — it compiles nwaku's native dependency tree (lsquic, ls-qpack,
+nim-merkletree, and nwaku itself) from source, with no public binary cache,
+and did not finish in ~47 minutes in this environment. That's a build-tooling
+cost of the inherited `delivery_module`/nwaku stack, not something introduced
+by this app, but it's the reason live network behavior couldn't be verified
+locally — see the Success Criteria checklist.
 
 ### Supportability
 
@@ -137,7 +156,8 @@ Logos module mechanics and are still accurate. Module-specific design
 decisions are documented as code comments at the point of the decision
 (`src/logos_forum_backend.{h,cpp}`, `src/forum_message.h`) rather than in a
 separate design doc that could drift from the code. No automated test suite
-yet (the fork had none either); CI not yet configured.
+yet (the fork had none either). CI is configured and green (GitHub Actions,
+`nix build` on every push/PR).
 
 ## Supporting Materials
 
