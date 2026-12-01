@@ -82,16 +82,19 @@ app, mixing unrelated traffic. Changed to `"logos-forum"`
 - [x] Considered privacy implications of a stable identity vs. rotation — see
       Reliability/Usability notes below; rotation is manual (switch or delete
       an account) rather than automatic, a deliberate choice (see Usability).
-- [ ] Testnet 0.4 end-to-end — attempted and currently blocked by environment,
-      not code: `nix run` (the standalone two-instance dev harness) compiles
-      the entire nwaku/Nim networking stack from source (no public binary
-      cache for it), which did not complete even after ~47 minutes in the
-      sandboxed Docker-on-macOS build environment this was developed in — see
-      Performance below. The module itself (the part under this RFP's control)
-      builds and passes CI on a real Linux runner; what's unverified is
-      whether `delivery_module`'s live node actually comes up and exchanges
-      messages, which needs either more build time/resources or a machine
-      with nwaku already built.
+- [~] Testnet 0.4 end-to-end — **node bootstrap confirmed working** on a native
+      macOS build (`nix run .`, no Docker): status line reached "Subscribed —
+      waiting for peers" (the real status `refreshStatus()` reports once
+      `delivery_module`'s node started *and* the backend's subscribe to both
+      content topics succeeded — not a fallback/error string), a real
+      `keystore_signer` account was minted and shown, and creating a topic
+      appeared instantly (confirms the local-first write path end to end).
+      What's still unverified is actual **peer-to-peer message exchange**
+      (two instances trading a post over testnet 0.4) — next step, not blocked
+      on anything, just needs running a second `nix run .` instance. The
+      earlier environment-limitation note (Docker-on-macOS couldn't compile
+      nwaku in ~47min) is now moot: native Nix on the host's own hardware got
+      through the full build in well under an hour.
 - [~] Basecamp GUI loadable with local build instructions — `nix build .#lgx`
       produces a correctly-structured portable module artifact (verified by
       extracting it: `manifest.json` with the right name/dependencies/hashes,
@@ -146,13 +149,21 @@ Basecamp/testnet verification noted above.
 ### Reliability
 
 Posts are written to the local store and queued for broadcast whether or not
-the network node is up (gated on store readiness, not node readiness).
+the network node is up (gated on store readiness, not node readiness) —
+**confirmed live**: creating a topic with zero peers connected appeared in the
+UI instantly, with its delivery badge honestly stuck at "sending…" rather than
+falsely claiming success, because `delivery_module` has no peer to relay to
+yet. That's the design working as intended (see Usability's note on not
+hiding a node that's publishing into the void).
+
 Inherited from the fork's `cloud_data_core` engine: a cold-start backfill on
 subscribe via `delivery_module.storeQuery` (Waku store protocol) for messages
 missed while offline, and an outbox that re-issues an unresolved send until
 delivery_module reports success or failure. Caveat: `storeQuery` is flagged
-upstream as unstable, so this needs live verification against testnet 0.4
-before being claimed as working, not just present in the code.
+upstream as unstable, and actual peer-to-peer propagation (does a "sending…"
+post ever actually reach another instance) is still unverified — next step is
+running a second `nix run .` instance to see if they discover each other over
+testnet 0.4 and exchange a post.
 
 ### Performance
 
@@ -164,13 +175,15 @@ rather than flood many narrow topics.
 One measured data point, about the *build* rather than the app: `nix build`
 (the module artifact CI validates) completes in minutes using cache.nixos.org
 binaries for Qt/etc. `nix run` (the standalone dev harness that bundles a
-*real running* `delivery_module` node for local two-instance testing) is far
-heavier — it compiles nwaku's native dependency tree (lsquic, ls-qpack,
-nim-merkletree, and nwaku itself) from source, with no public binary cache,
-and did not finish in ~47 minutes in this environment. That's a build-tooling
-cost of the inherited `delivery_module`/nwaku stack, not something introduced
-by this app, but it's the reason live network behavior couldn't be verified
-locally — see the Success Criteria checklist.
+*real running* `delivery_module` node) is far heavier — it compiles nwaku's
+native dependency tree (lsquic, ls-qpack, nim-merkletree, and nwaku itself)
+from source, with no public binary cache. In a Docker-on-macOS sandbox this
+didn't finish in ~47 minutes; on native Nix on the host's own hardware (no
+virtualization layer) it completed well within an hour and the app launched
+successfully. Lesson: this heavy build is a real cost of the inherited
+`delivery_module`/nwaku stack, but it's tractable on ordinary developer
+hardware once Nix runs natively rather than inside a resource-capped
+container.
 
 ### Supportability
 
