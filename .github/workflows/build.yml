@@ -17,3 +17,6 @@ jobs:
 
       - name: nix build
         run: nix build -L
+
+      - name: nix build .#lgx (portable Basecamp artifact)
+        run: nix build .#lgx -L
