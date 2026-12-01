@@ -1,0 +1,5 @@
+result
+result-*
+/app/_sample_upstream/
+/ref-repos/
+.direnv/
