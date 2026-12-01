@@ -9,12 +9,14 @@
 
 ## Summary
 
-Logos Forum is a Basecamp `ui_qml` module for public, topic/reply forum
-discussion over the Logos stack, with three selectable posting identities per
-post (signed account, free-text alias, or fully anonymous) so a user can choose
-how much of themselves to attach to any given post — directly addressing
-LP-0026's privacy-under-discussion goal without forcing a single identity model
-on every user.
+Logos Forum is a Basecamp `ui_qml` module for topic/reply forum discussion over
+the Logos stack, with three selectable posting identities per post (signed
+account, free-text alias, or fully anonymous) so a user can choose how much of
+themselves to attach to any given post — directly addressing LP-0026's
+privacy-under-discussion goal without forcing a single identity model on every
+user. Beyond the RFP's base scope, it also supports private, group-encrypted
+topics (X25519 envelope encryption — see Private Topics below), built at the
+user's request beyond what the RFP requires.
 
 ## Repository
 
@@ -71,6 +73,56 @@ Considered keeping `example_forum`'s exact LIP-23 content-topic app-name
 share a network topic with every other deployment of the unmodified sample
 app, mixing unrelated traffic. Changed to `"logos-forum"`
 (`src/logos_forum_backend.cpp`'s `kAppName`).
+
+## Private Topics (beyond RFP scope)
+
+Added at the user's request, beyond what LP-0026 requires (it lists
+group-encrypted posts as an optional V2 feature, not base scope).
+
+**Why not keystore_signer:** it's the only key-management module this app
+depends on, and its entire API is `createKey`/`publicKey`/`sign`/`listKeys`/
+`deleteKey` (confirmed by reading its `.lidl` directly) — no ECDH, no decrypt,
+by design (it's built around never exposing key material for anything but
+signing). Real per-member asymmetric encryption is therefore not
+implementable through it at all.
+
+**Design (implemented):** each account gets a second keypair — X25519, for
+encryption, generated and held directly by this module (`private_topic_crypto.{h,cpp}`,
+OpenSSL's EVP API) rather than isolated through keystore_signer. This is a
+different, less-isolated trust boundary than signing, by necessity, not
+oversight — documented as such in the code.
+
+- **Creating a private topic:** a random 256-bit symmetric topic key is
+  generated. It's sealed (X25519 ECDH + HKDF-SHA256 + AES-256-GCM, the same
+  construction as libsodium's `crypto_box_seal`/`_open`) to the creator plus
+  each invited member's X25519 public key as a "wrap", stored alongside the
+  topic. Title/body are encrypted with the topic key before the post is
+  signed and stored exactly like any other post (signing covers whatever
+  bytes it's given — it doesn't care that they're ciphertext).
+- **Reading:** on receipt, every wrap is trial-decrypted against every
+  account this install holds until one opens (or none do). A topic we hold no
+  wrap for is "locked" — title/body are never even attempted to render, and a
+  reply posted to a locked topic is refused client-side rather than silently
+  sent in plaintext (`m_knownPrivateTopics` tracks every private topic ever
+  seen, locked or not, specifically to make this refusal possible).
+- **Inviting a member later:** seals the already-known topic key to their
+  public key and appends one more wrap to the stored topic document — no
+  re-encryption of existing posts needed, since they're all under the same
+  topic key already.
+- **What this does not give you:** forward secrecy, or retroactive protection
+  on *removing* a member — they already decrypted whatever they could while a
+  member, and nothing stops them keeping that key. Documented honestly rather
+  than oversold; the same limitation basically every "remove from a group
+  chat" feature has.
+
+**Verified (browser-driven UI test):** create-private-topic dispatch payload
+(member key list parsed correctly from one-per-line input), locked vs.
+unlocked topic rendering (locked shows no composer/no Invite button, no
+title/body — just an access-denied message), the Invite modal, and the
+share-my-key modal. **Not yet verified:** a real end-to-end encrypt/decrypt
+round trip against a live backend (the browser test only exercises the UI
+layer, same caveat as the rest of this document's UI-only verifications) —
+next step is a native two-account test.
 
 ## Success Criteria Checklist
 

@@ -186,6 +186,8 @@ var html = `<!DOCTYPE html>
   .modal p.warn { color: var(--warning); }
   .modal .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
   .modal .modal-error { color: var(--error); font-size: 12px; margin-top: 8px; }
+  .modal input[type="text"], .modal textarea { margin-bottom: 8px; }
+  .modal { width: 360px; }
 </style>
 </head>
 <body>
@@ -201,6 +203,7 @@ var html = `<!DOCTYPE html>
     <button id="newAccountBtn" class="hidden">New</button>
     <button id="renameAccountBtn" class="hidden">Rename</button>
     <button id="deleteAccountBtn" class="hidden">Delete</button>
+    <button id="shareKeyBtn" class="hidden" title="Your encryption public key, for others to invite you to a private topic">Share my key</button>
   </div>
 
   <div class="mode-row">
@@ -220,7 +223,10 @@ var html = `<!DOCTYPE html>
     <div class="composer">
       <input type="text" id="newTitle" placeholder="New topic title…">
       <textarea id="newBody" placeholder="Opening message (optional)…" rows="2"></textarea>
-      <button class="primary" id="createTopicBtn">Create topic</button>
+      <div class="row">
+        <button class="primary" id="createTopicBtn">Create topic</button>
+        <button id="createPrivateTopicBtn">Private topic…</button>
+      </div>
     </div>
     <div class="topic-list" id="topicList">
       <div class="empty-list">No topics yet — create one</div>
@@ -240,6 +246,45 @@ var html = `<!DOCTYPE html>
     <div class="actions">
       <button id="accountModalCancel">Cancel</button>
       <button class="primary" id="accountModalConfirm">OK</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay hidden" id="shareKeyModalOverlay">
+  <div class="modal">
+    <h3>Your encryption key</h3>
+    <p>Share this with someone to let them invite you to a private topic. It is not your signing address — it identifies you only for private-topic encryption, nothing else.</p>
+    <input type="text" id="shareKeyValue" readonly class="mono">
+    <div class="actions">
+      <button class="primary" id="shareKeyCloseBtn">Close</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay hidden" id="privateTopicModalOverlay">
+  <div class="modal">
+    <h3>New private topic</h3>
+    <p>Only the members whose encryption keys you paste below (plus you) will be able to read this topic. Posted using whichever "Post as" mode is currently selected.</p>
+    <input type="text" id="privateTopicTitle" placeholder="Topic title…">
+    <textarea id="privateTopicBody" placeholder="Opening message (optional)…" rows="2"></textarea>
+    <textarea id="privateTopicMembers" placeholder="Member encryption keys, one per line…" rows="3"></textarea>
+    <div class="modal-error hidden" id="privateTopicError"></div>
+    <div class="actions">
+      <button id="privateTopicCancelBtn">Cancel</button>
+      <button class="primary" id="privateTopicCreateBtn">Create</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay hidden" id="inviteModalOverlay">
+  <div class="modal">
+    <h3>Invite to private topic</h3>
+    <p>Paste the new member's encryption key (not their signing address). They'll be able to read every post already in this topic, not just future ones.</p>
+    <input type="text" id="inviteKeyInput" placeholder="Member encryption key…">
+    <div class="modal-error hidden" id="inviteError"></div>
+    <div class="actions">
+      <button id="inviteCancelBtn">Cancel</button>
+      <button class="primary" id="inviteConfirmBtn">Invite</button>
     </div>
   </div>
 </div>
@@ -267,10 +312,11 @@ var html = `<!DOCTYPE html>
     appVersion: "",
     myAddress: "",
     myLabel: "",
+    myEncPublicKey: "",
     accounts: [],
     ready: false
   };
-  var topics = {};   // id -> {id,title,body,author,alias,ts,replies,placeholder,delivery}
+  var topics = {};   // id -> {id,title,body,author,alias,ts,replies,placeholder,delivery,isPrivate,locked}
   var repliesByTopic = {}; // topicId -> array of reply objects, insertion order
   var repliesById = {};    // id -> reply object (for de-dupe + state updates)
   var topicOrder = []; // ids, insertion order
@@ -315,19 +361,24 @@ var html = `<!DOCTYPE html>
   }
 
   // ── Topic/reply bookkeeping (ported from the native UI's model logic) ────
-  function addTopic(id, title, body, author, alias, ts) {
+  function addTopic(id, title, body, author, alias, ts, isPrivate, locked) {
     var t = topics[id];
     if (t) {
-      if (t.placeholder) {
+      // A locked private topic can transition to unlocked later (we were
+      // invited after first seeing it) without becoming a new topic -- the
+      // backend re-emits the same id with locked=false once that happens.
+      // Also still handles the pre-existing placeholder-fill case.
+      if (t.placeholder || (t.isPrivate && t.locked && !locked)) {
         t.title = title; t.body = body; t.author = author || ""; t.alias = alias || "";
-        t.ts = ts; t.placeholder = false;
-        if (id === selectedTopicId) renderThread();
+        t.ts = ts; t.placeholder = false; t.locked = !!locked;
+        if (id === selectedTopicId) { renderThread(); renderTopicList(); }
       }
       return;
     }
     topics[id] = {
       id: id, title: title, body: body, author: author || "", alias: alias || "",
-      ts: ts, replies: (repliesByTopic[id] || []).length, placeholder: false, delivery: ""
+      ts: ts, replies: (repliesByTopic[id] || []).length, placeholder: false, delivery: "",
+      isPrivate: !!isPrivate, locked: !!locked
     };
     topicOrder.push(id);
   }
@@ -335,7 +386,7 @@ var html = `<!DOCTYPE html>
   function backfillTopic(topicId, ts) {
     topics[topicId] = {
       id: topicId, title: "⏳ " + topicId.substring(0, 8), body: "", author: "", alias: "",
-      ts: ts, replies: 0, placeholder: true, delivery: ""
+      ts: ts, replies: 0, placeholder: true, delivery: "", isPrivate: false, locked: false
     };
     topicOrder.push(topicId);
   }
@@ -388,6 +439,7 @@ var html = `<!DOCTYPE html>
     // visually disabled rather than a silent no-op on click.
     deleteBtn.disabled = state.accounts.length <= 1;
     sel.classList.toggle("hidden", !hasIdentity);
+    document.getElementById("shareKeyBtn").classList.toggle("hidden", !hasIdentity);
 
     sel.innerHTML = "";
     state.accounts.forEach(function (a) {
@@ -402,6 +454,10 @@ var html = `<!DOCTYPE html>
     createBtn.disabled = !state.nodeReady;
     document.getElementById("newTitle").disabled = !state.nodeReady;
     document.getElementById("newBody").disabled = !state.nodeReady;
+    // Private topics need our own encryption key to self-wrap with, on top
+    // of the usual nodeReady gate.
+    document.getElementById("createPrivateTopicBtn").disabled =
+      !state.nodeReady || !state.myEncPublicKey;
   }
 
   function renderError() {
@@ -417,9 +473,15 @@ var html = `<!DOCTYPE html>
   function topicMetaLine(t) {
     var n = t.replies || 0;
     var replyWord = n === 1 ? " reply" : " replies";
+    if (t.isPrivate && t.locked) return n + replyWord + " · 🔒 no access";
     if (t.placeholder) return n + replyWord + " · awaiting topic…";
     var who = authorLabel(t.author, t.alias);
     return n + replyWord + " · " + formatTs(t.ts) + " · by " + who + deliveryMark(t.delivery);
+  }
+
+  function topicTitleText(t) {
+    if (t.isPrivate && t.locked) return "🔒 Private topic";
+    return (t.isPrivate ? "🔒 " : "") + t.title;
   }
 
   function renderTopicList() {
@@ -434,7 +496,7 @@ var html = `<!DOCTYPE html>
       if (!t) return;
       html += '<div class="topic-item' + (id === selectedTopicId ? " selected" : "") +
         '" data-id="' + escapeHtml(id) + '">' +
-        '<div class="t-title' + (t.placeholder ? " placeholder" : "") + '">' + escapeHtml(t.title) + '</div>' +
+        '<div class="t-title' + (t.placeholder ? " placeholder" : "") + '">' + escapeHtml(topicTitleText(t)) + '</div>' +
         '<div class="t-meta">' + escapeHtml(topicMetaLine(t)) + '</div>' +
         '</div>';
     });
@@ -456,7 +518,15 @@ var html = `<!DOCTYPE html>
     var t = topics[selectedTopicId];
     var replies = repliesByTopic[selectedTopicId] || [];
 
-    var html = '<div class="thread-title">' + escapeHtml(t.title) + '</div>';
+    if (t.isPrivate && t.locked) {
+      pane.innerHTML = '<div class="thread-title">🔒 Private topic</div>' +
+        '<div class="thread-body">You don’t have access to this topic — ' +
+        'ask a member to invite your encryption key (see "Share my key").</div>';
+      return;
+    }
+
+    var html = '<div class="thread-title">' + (t.isPrivate ? "🔒 " : "") + escapeHtml(t.title) +
+      (t.isPrivate ? ' <button id="inviteBtn" class="ghost">Invite…</button>' : "") + '</div>';
     if (t.body) html += '<div class="thread-body">' + escapeHtml(t.body) + '</div>';
 
     if (t.placeholder) {
@@ -508,6 +578,9 @@ var html = `<!DOCTYPE html>
     document.getElementById("replyBody").addEventListener("keydown", function (e) {
       if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendReply(); }
     });
+
+    var inviteBtn = document.getElementById("inviteBtn");
+    if (inviteBtn) inviteBtn.addEventListener("click", function () { openInviteModal(selectedTopicId); });
   }
 
   function openTopic(id) {
@@ -565,6 +638,74 @@ var html = `<!DOCTYPE html>
 
   document.getElementById("accountSelect").addEventListener("change", function (e) {
     dispatch("selectAccount", { keyId: e.target.value });
+  });
+
+  // ── Share-my-key modal ───────────────────────────────────────────────────
+  document.getElementById("shareKeyBtn").addEventListener("click", function () {
+    document.getElementById("shareKeyValue").value = state.myEncPublicKey;
+    document.getElementById("shareKeyModalOverlay").classList.remove("hidden");
+  });
+  document.getElementById("shareKeyCloseBtn").addEventListener("click", function () {
+    document.getElementById("shareKeyModalOverlay").classList.add("hidden");
+  });
+
+  // ── New private topic modal ──────────────────────────────────────────────
+  function openPrivateTopicModal() {
+    document.getElementById("privateTopicTitle").value = "";
+    document.getElementById("privateTopicBody").value = "";
+    document.getElementById("privateTopicMembers").value = "";
+    document.getElementById("privateTopicError").classList.add("hidden");
+    document.getElementById("privateTopicModalOverlay").classList.remove("hidden");
+    document.getElementById("privateTopicTitle").focus();
+  }
+  function closePrivateTopicModal() {
+    document.getElementById("privateTopicModalOverlay").classList.add("hidden");
+  }
+  document.getElementById("createPrivateTopicBtn").addEventListener("click", openPrivateTopicModal);
+  document.getElementById("privateTopicCancelBtn").addEventListener("click", closePrivateTopicModal);
+  document.getElementById("privateTopicCreateBtn").addEventListener("click", function () {
+    var title = document.getElementById("privateTopicTitle").value.trim();
+    var errEl = document.getElementById("privateTopicError");
+    if (title.length === 0) {
+      errEl.textContent = "A topic needs a title";
+      errEl.classList.remove("hidden");
+      return;
+    }
+    var members = document.getElementById("privateTopicMembers").value
+      .split("\n").map(function (s) { return s.trim(); }).filter(function (s) { return s.length > 0; });
+    var mode = currentPostMode();
+    dispatch("createPrivateTopic", {
+      title: title,
+      body: document.getElementById("privateTopicBody").value,
+      memberEncPublicKeys: members,
+      alias: mode === "alias" ? currentAlias() : "",
+      anonymous: mode === "anonymous"
+    });
+    closePrivateTopicModal();
+  });
+
+  // ── Invite-to-private-topic modal ────────────────────────────────────────
+  var inviteTopicId = "";
+  function openInviteModal(topicId) {
+    inviteTopicId = topicId;
+    document.getElementById("inviteKeyInput").value = "";
+    document.getElementById("inviteError").classList.add("hidden");
+    document.getElementById("inviteModalOverlay").classList.remove("hidden");
+    document.getElementById("inviteKeyInput").focus();
+  }
+  document.getElementById("inviteCancelBtn").addEventListener("click", function () {
+    document.getElementById("inviteModalOverlay").classList.add("hidden");
+  });
+  document.getElementById("inviteConfirmBtn").addEventListener("click", function () {
+    var key = document.getElementById("inviteKeyInput").value.trim();
+    var errEl = document.getElementById("inviteError");
+    if (key.length === 0) {
+      errEl.textContent = "Paste a member's encryption key";
+      errEl.classList.remove("hidden");
+      return;
+    }
+    dispatch("inviteToPrivateTopic", { topicId: inviteTopicId, memberEncPublicKey: key });
+    document.getElementById("inviteModalOverlay").classList.add("hidden");
   });
 
   // ── Account modal (shared by New / Rename / Delete) ────────────────────
@@ -637,19 +778,20 @@ var html = `<!DOCTYPE html>
     case "props":
       state.status = evt.status; state.nodeReady = evt.nodeReady; state.topic = evt.topic;
       state.appVersion = evt.appVersion; state.myAddress = evt.myAddress; state.myLabel = evt.myLabel;
+      state.myEncPublicKey = evt.myEncPublicKey || "";
       state.accounts = evt.accounts || []; state.ready = evt.ready;
       renderProps();
       break;
     case "backlog":
       (evt.posts || []).forEach(function (p) {
-        if (p.kind === "topic") addTopic(p.id, p.title, p.body, p.author, p.alias, p.ts);
+        if (p.kind === "topic") addTopic(p.id, p.title, p.body, p.author, p.alias, p.ts, p["private"], p.locked);
         else if (p.kind === "reply") addReply(p.id, p.topicId, p.body, p.author, p.alias, p.ts);
       });
       renderTopicList();
       renderThread();
       break;
     case "topicReceived":
-      addTopic(evt.id, evt.title, evt.body, evt.author, evt.alias, evt.ts);
+      addTopic(evt.id, evt.title, evt.body, evt.author, evt.alias, evt.ts, evt.isPrivate, evt.locked);
       renderTopicList();
       if (evt.id === selectedTopicId) renderThread();
       break;
