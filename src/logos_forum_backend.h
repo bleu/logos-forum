@@ -3,6 +3,7 @@
 #include <memory>
 
 #include <QHash>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -11,6 +12,7 @@
 #include "delivery_module_transport.h"
 #include "forum_message.h"
 #include "logos_ui_plugin_context.h"
+#include "private_topic_crypto.h"
 #include "rep_logos_forum_source.h"
 #include "storage_module_blob_store.h"
 
@@ -77,6 +79,14 @@ public:
                        bool anonymous) override;
   QString replyToTopic(QString topicId, QString body, QString alias,
                         bool anonymous) override;
+
+  // Private (group-encrypted) topics — see logos_forum.rep and
+  // private_topic_crypto.h for the scheme.
+  QString createPrivateTopic(QString title, QString body,
+                              QStringList memberEncPublicKeys, QString alias,
+                              bool anonymous) override;
+  QString inviteToPrivateTopic(QString topicId,
+                                QString memberEncPublicKey) override;
 
   // Locally restore a placeholder topic from its (hash-verified) title. See the
   // .rep contract. Returns "" on success, or an error description.
@@ -200,8 +210,38 @@ private:
   // needed any more — put() reports the write back through
   // handleDocumentChanged() before it returns. If `anonymous` is true, no
   // signing happens at all: author/sig are left empty and readiness doesn't
-  // depend on an account existing.
-  QString publish(ForumMessage msg, bool anonymous);
+  // depend on an account existing. `isPrivate`/`wrapsBase64` are only set by
+  // createPrivateTopic (a reply to an already-private topic still goes
+  // through here with isPrivate=true but an empty wraps list — see
+  // replyToTopic). When isPrivate, msg.title/msg.body must already be
+  // ciphertext (base64) by the time they reach here — publish() signs and
+  // stores whatever bytes it's given, it doesn't do the encrypting itself.
+  QString publish(ForumMessage msg, bool anonymous, bool isPrivate = false,
+                  const QStringList &wrapsBase64 = QStringList());
+
+  // Trial-decrypts `wraps` (each a base64 sealed box) against every account's
+  // encryption private key this install holds, stopping at the first that
+  // opens. Returns true (and sets *outTopicKey) iff we hold a wrap — i.e. iff
+  // this install is a member of the private topic that produced `wraps`.
+  bool tryUnlockPrivateTopic(const QStringList &wraps,
+                              QByteArray *outTopicKey) const;
+
+  // Encryption-key half of account bookkeeping, parallel to the signing-key
+  // helpers above: generates an X25519 keypair in mintAccount() (persisted in
+  // accounts.json alongside the keystore_signer key id — see Account), and
+  // publishAccountState() publishes the selected one as myEncPublicKey.
+  // There is no keystore_signer-backed equivalent: that module has no
+  // ECDH/decrypt primitive (see private_topic_crypto.h), so this key pair's
+  // private half is held directly in m_accounts, in plaintext on disk, same
+  // security posture as m_credential today.
+  QByteArray selectedEncPrivateKey() const;
+
+  // Persisted cache of private topics this install can currently read:
+  // topicId -> topic symmetric key, populated by tryUnlockPrivateTopic() the
+  // first time a wrap for us is found (on receipt or at creation) so later
+  // restarts don't need to re-trial-decrypt. Loaded/saved alongside accounts.
+  bool loadPrivateTopicKeys();
+  bool savePrivateTopicKeys() const;
 
   // Build the adapters and the engine, open the local store, and replay what
   // it already holds. Returns false if the store could not be opened, in which
@@ -221,7 +261,24 @@ private:
 
   // Fan a decoded message out to the matching .rep signal (topicReceived for a
   // topic, replyReceived for a reply). `timestamp` is ns since the Unix epoch.
-  void emitForumMessage(const ForumMessage &msg, qint64 timestamp);
+  // `isPrivate`/`locked` only affect the topicReceived path -- see the .rep.
+  void emitForumMessage(const ForumMessage &msg, qint64 timestamp,
+                        bool isPrivate = false, bool locked = false);
+
+  // Resolves a private topic's title/body in place: on success (we hold a
+  // wrap, cached or found in `wrapsBase64`) they become plaintext and
+  // *locked is set false; otherwise both are cleared and *locked is set
+  // true. Always adds topicId to m_knownPrivateTopics. Shared by
+  // handleDocumentChanged (live) and loadBacklog (restore on restart) so the
+  // unlock/decrypt logic exists in exactly one place.
+  void resolvePrivateTopic(const QString &topicId, const QStringList &wrapsBase64,
+                           QString *title, QString *body, bool *locked);
+
+  // Decrypts a reply's body against its topic's cached key, if this install
+  // has it; clears *body otherwise (the reply is as locked as its topic --
+  // see the .rep's replyReceived doc comment, there is no separate signal
+  // field for it).
+  void resolvePrivateReply(const QString &topicId, QString *body);
 
   // LIP-23 content-topic app segment, and the two collections every post
   // belongs to. The engine derives the actual topics from these
@@ -245,6 +302,13 @@ private:
     QString keyId;
     QString label;
     qint64 createdAt = 0;
+    // X25519 encryption keypair for private topics -- see
+    // selectedEncPrivateKey()'s doc comment for why this lives here rather
+    // than in keystore_signer. Backfilled in loadAccounts() for any account
+    // persisted before this field existed (encPublicKey empty on load), so
+    // every account ends up with one without a separate migration step.
+    QByteArray encPublicKey;
+    QByteArray encPrivateKey;
   };
 
   // Every account this install holds, oldest first. Empty until loadAccounts()
@@ -271,6 +335,19 @@ private:
   // account of connectivity this app gets — a successful local subscribe says
   // nothing about whether any peer will ever relay to us.
   QString m_connectionState;
+
+  // Private topics this install can currently read: topicId -> topic
+  // symmetric key (32 raw bytes). Populated by tryUnlockPrivateTopic()
+  // whenever a wrap addressed to one of our accounts is found, whether at
+  // creation (immediately) or on receipt (once, then cached). A private
+  // topic/reply we have no entry for here is "locked" -- see the .rep.
+  QHash<QString, QByteArray> m_privateTopicKeys;
+
+  // Every topicId we've ever seen marked private=true, whether or not we
+  // hold a wrap for it. Lets replyToTopic() refuse a plaintext reply to a
+  // *locked* private topic instead of silently falling back to treating an
+  // unrecognized topicId as public -- see its doc comment.
+  QSet<QString> m_knownPrivateTopics;
 
   // Our in-flight sends: delivery_module requestId -> ForumMessage id. Entries
   // live from the send until the network validates or rejects the message

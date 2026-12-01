@@ -34,6 +34,8 @@ logos_module(
         src/delivery_module_transport.cpp
         src/storage_module_blob_store.h
         src/storage_module_blob_store.cpp
+        src/private_topic_crypto.h
+        src/private_topic_crypto.cpp
     INCLUDE_DIRS
         src
     LINK_LIBRARIES

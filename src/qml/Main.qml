@@ -40,6 +40,7 @@ Item {
             appVersion: root.backend.appVersion,
             myAddress: root.backend.myAddress,
             myLabel: root.backend.myLabel,
+            myEncPublicKey: root.backend.myEncPublicKey,
             accounts: JSON.parse(root.backend.accountsJson || "[]"),
             ready: root.ready
         });
@@ -64,11 +65,13 @@ Item {
         function onAppVersionChanged() { root.pushProps(); }
         function onMyAddressChanged() { root.pushProps(); }
         function onMyLabelChanged() { root.pushProps(); }
+        function onMyEncPublicKeyChanged() { root.pushProps(); }
         function onAccountsJsonChanged() { root.pushProps(); }
-        function onTopicReceived(id, title, body, author, alias, timestamp) {
-            root.log("topicReceived -> " + id);
+        function onTopicReceived(id, title, body, author, alias, isPrivate, locked, timestamp) {
+            root.log("topicReceived -> " + id + (isPrivate ? (locked ? " (private, locked)" : " (private, unlocked)") : ""));
             root.postToPage({ type: "topicReceived", id: id, title: title, body: body,
-                              author: author, alias: alias, ts: String(timestamp) });
+                              author: author, alias: alias, isPrivate: !!isPrivate,
+                              locked: !!locked, ts: String(timestamp) });
         }
         function onReplyReceived(id, topicId, body, author, alias, timestamp) {
             root.log("replyReceived -> " + id + " on " + topicId);
@@ -142,6 +145,16 @@ Item {
             break;
         case "reconstructTopic":
             logos.watch(backend.reconstructTopic(p.topicId || "", p.title || ""),
+                        onErr, onErr);
+            break;
+        case "createPrivateTopic":
+            logos.watch(backend.createPrivateTopic(p.title || "", p.body || "",
+                                                    p.memberEncPublicKeys || [],
+                                                    p.alias || "", !!p.anonymous),
+                        onErr, onErr);
+            break;
+        case "inviteToPrivateTopic":
+            logos.watch(backend.inviteToPrivateTopic(p.topicId || "", p.memberEncPublicKey || ""),
                         onErr, onErr);
             break;
         case "createAccount":

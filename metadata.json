@@ -20,23 +20,27 @@
   "nix": {
     "packages": {
       "build": [
-        "sqlite"
+        "sqlite",
+        "openssl"
       ],
       "runtime": [
         "sqlite",
         "nlohmann_json",
-        "qt6.qtwebview"
+        "qt6.qtwebview",
+        "openssl"
       ]
     },
     "external_libraries": [],
     "cmake": {
       "find_packages": [
-        "SQLite3"
+        "SQLite3",
+        "OpenSSL"
       ],
       "extra_sources": [],
       "extra_include_dirs": [],
       "extra_link_libraries": [
-        "SQLite::SQLite3"
+        "SQLite::SQLite3",
+        "OpenSSL::Crypto"
       ]
     }
   }

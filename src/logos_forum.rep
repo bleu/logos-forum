@@ -10,8 +10,32 @@ class LogosForum
     SLOT(QString createTopic(QString title, QString body, QString alias, bool anonymous))
 
     // Reply to an existing topic (by its id). See createTopic for `alias` /
-    // `anonymous`. Returns "" on success.
+    // `anonymous`. If `topicId` names a private topic this install holds the
+    // key for, the reply body is transparently encrypted with that topic's
+    // key — no separate "private reply" slot needed. Returns "" on success.
     SLOT(QString replyToTopic(QString topicId, QString body, QString alias, bool anonymous))
+
+    // Create a private (group-encrypted) topic. `memberEncPublicKeys` are the
+    // other members' X25519 public keys (base64; see `myEncPublicKey`),
+    // shared out-of-band — the creator doesn't need to be a member of any
+    // prior topic to invite someone. A fresh symmetric topic key is generated
+    // and sealed individually to each member plus the creator, so anyone
+    // holding a wrap can later invite further members themselves. Title and
+    // body are encrypted with the topic key before being signed/stored — see
+    // FURPS.md's Private Topics design for what this does and doesn't
+    // guarantee (no forward secrecy; removing a member doesn't retroactively
+    // protect posts they already decrypted). `alias`/`anonymous` work exactly
+    // as in createTopic. Returns "" on success.
+    SLOT(QString createPrivateTopic(QString title, QString body,
+                                     QStringList memberEncPublicKeys,
+                                     QString alias, bool anonymous))
+
+    // Add another member to a private topic this install already holds the
+    // key for (seals the existing topic key to their public key — does not
+    // touch or re-encrypt any post already stored). Returns "" on success, or
+    // an error if this topic is unknown, not private, or not yet unlocked
+    // (see topicReceived's `locked`).
+    SLOT(QString inviteToPrivateTopic(QString topicId, QString memberEncPublicKey))
 
     // Every post already in the local store, as a JSON array ordered topics
     // first and oldest first within each kind:
@@ -90,6 +114,14 @@ class LogosForum
     // can rebuild its list from it without polling.
     PROP(QString accountsJson="[]" READONLY)
 
+    // The selected account's X25519 encryption public key (base64), distinct
+    // from `myAddress` (its signing key id). Share this with someone to let
+    // them invite you to a private topic. Empty until an account is ready.
+    // Unlike signing, keystore_signer has no ECDH/decrypt primitive, so this
+    // keypair is generated and held directly by this module — see
+    // private_topic_crypto.h.
+    PROP(QString myEncPublicKey="" READONLY)
+
     // A forum topic arrived on the channel (or was just created locally).
     // `author` is the claimed signer's key id — NOT cryptographically verified
     // by this client (keystore_signer exposes signing but no verify/recover
@@ -97,10 +129,21 @@ class LogosForum
     // `timestamp` is nanoseconds since the Unix epoch. `author` is empty for
     // an anonymous post; `alias` is the free-text label the poster chose, if
     // any (independent of `author` — may be set with or without it).
-    SIGNAL(topicReceived(QString id, QString title, QString body, QString author, QString alias, qint64 timestamp))
+    // `isPrivate` marks a group-encrypted topic; `locked` is only meaningful
+    // when `isPrivate` is true and means this install holds none of the
+    // topic's wraps (not a member) — `title`/`body` are then empty rather
+    // than ciphertext, since there is nothing readable to show. A locked
+    // topic can become unlocked later without a new signal: an
+    // `inviteToPrivateTopic` call elsewhere adds a wrap, but *this* install
+    // only learns it's unlocked by receiving that updated topic document
+    // again (another topicReceived with `locked=false`).
+    SIGNAL(topicReceived(QString id, QString title, QString body, QString author, QString alias, bool isPrivate, bool locked, qint64 timestamp))
 
     // A reply to topic `topicId` arrived (or was just posted locally). See
-    // topicReceived for the `author`/`alias` caveats.
+    // topicReceived for the `author`/`alias` caveats. No separate
+    // `isPrivate`/`locked` here: a reply's privacy is entirely inherited from
+    // its topic, so if the topic is locked, `body` is simply empty (the
+    // reply's ciphertext is undecryptable the same way the topic's is).
     SIGNAL(replyReceived(QString id, QString topicId, QString body, QString author, QString alias, qint64 timestamp))
 
     // Delivery state of a post *this* install made, keyed by its message id:

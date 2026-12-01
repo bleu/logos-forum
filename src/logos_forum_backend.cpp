@@ -506,6 +506,10 @@ void LogosForumBackend::loadAccounts() {
       acct.label = entry.value(QStringLiteral("label")).toString();
       acct.createdAt = static_cast<qint64>(
           entry.value(QStringLiteral("createdAt")).toDouble());
+      acct.encPublicKey = QByteArray::fromBase64(
+          entry.value(QStringLiteral("encPublicKey")).toString().toLatin1());
+      acct.encPrivateKey = QByteArray::fromBase64(
+          entry.value(QStringLiteral("encPrivateKey")).toString().toLatin1());
       if (!acct.keyId.isEmpty())
         persisted.append(acct);
     }
@@ -576,6 +580,25 @@ void LogosForumBackend::loadAccounts() {
     }
   }
 
+  // --- Backfill encryption keys for any account that predates them ----------
+  // (a pre-existing accounts.json, or one adopted straight from the keystore
+  // above, has no encPublicKey/encPrivateKey yet). saveAccounts() below
+  // persists whatever gets filled in here regardless of whether anything
+  // changed, so there's no separate "did we backfill" bookkeeping needed.
+  for (Account &acct : m_accounts) {
+    if (!acct.encPublicKey.isEmpty())
+      continue;
+    const private_topic_crypto::X25519KeyPair encKeys =
+        private_topic_crypto::generateX25519KeyPair();
+    if (encKeys.publicKey.isEmpty()) {
+      logEvent("warning: could not backfill an encryption keypair for " +
+               acct.keyId.toStdString());
+      continue;
+    }
+    acct.encPublicKey = encKeys.publicKey;
+    acct.encPrivateKey = encKeys.privateKey;
+  }
+
   // --- First run, or nothing survived: mint the starting account ------------
   if (m_accounts.isEmpty()) {
     QString keyId;
@@ -592,6 +615,7 @@ void LogosForumBackend::loadAccounts() {
   m_keyId = selected;
   publishAccountState();
   saveAccounts();
+  loadPrivateTopicKeys();
   logEvent("accounts ready — " + std::to_string(m_accounts.size()) +
            " account(s), signing as " + m_keyId.toStdString());
 }
@@ -617,6 +641,20 @@ QString LogosForumBackend::mintAccount(const QString &label,
   acct.keyId = keyId;
   acct.label = label;
   acct.createdAt = nowMs();
+
+  // Encryption keypair for private topics -- see selectedEncPrivateKey()'s
+  // doc comment for why this is generated here rather than via
+  // keystore_signer. Failure here is not fatal to the account itself (it
+  // still signs fine); it just can't be invited to/hold private topics until
+  // loadAccounts()'s backfill gets another chance at it.
+  const private_topic_crypto::X25519KeyPair encKeys =
+      private_topic_crypto::generateX25519KeyPair();
+  if (encKeys.publicKey.isEmpty())
+    logEvent("warning: could not generate an encryption keypair for " +
+             keyId.toStdString() + " -- private topics unavailable for it");
+  acct.encPublicKey = encKeys.publicKey;
+  acct.encPrivateKey = encKeys.privateKey;
+
   m_accounts.append(acct);
   if (outKeyId)
     *outKeyId = keyId;
@@ -632,6 +670,10 @@ bool LogosForumBackend::saveAccounts() {
     entry.insert(QStringLiteral("keyId"), acct.keyId);
     entry.insert(QStringLiteral("label"), acct.label);
     entry.insert(QStringLiteral("createdAt"), acct.createdAt);
+    entry.insert(QStringLiteral("encPublicKey"),
+                 QString::fromLatin1(acct.encPublicKey.toBase64()));
+    entry.insert(QStringLiteral("encPrivateKey"),
+                 QString::fromLatin1(acct.encPrivateKey.toBase64()));
     stored.append(entry);
   }
   QJsonObject root;
@@ -670,9 +712,68 @@ void LogosForumBackend::publishAccountState() {
   const int selectedIndex = indexOfAccount(m_keyId);
   setMyLabel(selectedIndex >= 0 ? m_accounts.at(selectedIndex).label
                                 : QString());
+  setMyEncPublicKey(
+      selectedIndex >= 0
+          ? QString::fromLatin1(m_accounts.at(selectedIndex).encPublicKey.toBase64())
+          : QString());
   // myAddress last: the view gates composing on it, so it should only go
   // non-empty once the list and label it refers to are already published.
   setMyAddress(m_keyId);
+}
+
+QByteArray LogosForumBackend::selectedEncPrivateKey() const {
+  const int index = indexOfAccount(m_keyId);
+  return index >= 0 ? m_accounts.at(index).encPrivateKey : QByteArray();
+}
+
+bool LogosForumBackend::loadPrivateTopicKeys() {
+  const QString path = identityDir() + QStringLiteral("/private_topic_keys.json");
+  const QJsonDocument doc =
+      QJsonDocument::fromJson(readTextFile(path).toUtf8());
+  if (!doc.isObject())
+    return false; // fine on first run -- nothing to load yet
+
+  m_privateTopicKeys.clear();
+  const QJsonObject obj = doc.object();
+  for (auto it = obj.constBegin(); it != obj.constEnd(); ++it) {
+    const QByteArray key = QByteArray::fromBase64(it.value().toString().toLatin1());
+    if (key.size() == private_topic_crypto::kAeadKeyBytes)
+      m_privateTopicKeys.insert(it.key(), key);
+  }
+  logEvent("loaded " + std::to_string(m_privateTopicKeys.size()) +
+           " private topic key(s)");
+  return true;
+}
+
+bool LogosForumBackend::savePrivateTopicKeys() const {
+  QJsonObject obj;
+  for (auto it = m_privateTopicKeys.constBegin(); it != m_privateTopicKeys.constEnd(); ++it)
+    obj.insert(it.key(), QString::fromLatin1(it.value().toBase64()));
+
+  const QString path = identityDir() + QStringLiteral("/private_topic_keys.json");
+  return writeTextFile(path,
+                        QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Indented)));
+}
+
+bool LogosForumBackend::tryUnlockPrivateTopic(const QStringList &wraps,
+                                                 QByteArray *outTopicKey) const {
+  for (const QString &wrapBase64 : wraps) {
+    const QByteArray sealed = QByteArray::fromBase64(wrapBase64.toLatin1());
+    if (sealed.isEmpty())
+      continue;
+    for (const Account &acct : m_accounts) {
+      if (acct.encPrivateKey.isEmpty())
+        continue;
+      QByteArray plaintext;
+      if (private_topic_crypto::sealedBoxOpen(sealed, acct.encPrivateKey, plaintext) &&
+          plaintext.size() == private_topic_crypto::kAeadKeyBytes) {
+        if (outTopicKey)
+          *outTopicKey = plaintext;
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 int LogosForumBackend::indexOfAccount(const QString &keyId) const {
@@ -811,7 +912,8 @@ QString LogosForumBackend::reconstructTopic(QString topicId, QString title) {
 
   // No author/alias: this is a local-only reconstruction from a title, not a
   // signed message that arrived over the network.
-  emit topicReceived(topicId, title, QString(), QString(), QString(), nowNs());
+  emit topicReceived(topicId, title, QString(), QString(), QString(),
+                     /*isPrivate=*/false, /*locked=*/false, nowNs());
   return QString(); // empty == success
 }
 
@@ -826,12 +928,158 @@ QString LogosForumBackend::replyToTopic(QString topicId, QString body,
   msg.type = QStringLiteral("reply");
   msg.id = newId();
   msg.topicId = topicId;
-  msg.body = body;
   msg.alias = alias.trimmed();
+
+  // A topic we're locked out of (private, but no wrap we hold) must never
+  // accept a plaintext reply here -- that would leak content into what the
+  // user believes is a private conversation. m_knownPrivateTopics is set from
+  // every private topic doc we've ever seen, locked or not, specifically so
+  // this check doesn't depend on whether we happen to hold the key.
+  if (m_knownPrivateTopics.contains(topicId) &&
+      !m_privateTopicKeys.contains(topicId))
+    return QStringLiteral("You don't have access to this private topic");
+
+  const auto keyIt = m_privateTopicKeys.constFind(topicId);
+  if (keyIt != m_privateTopicKeys.constEnd()) {
+    const QByteArray bodyCipher =
+        private_topic_crypto::aeadEncrypt(keyIt.value(), body.toUtf8());
+    if (bodyCipher.isEmpty())
+      return QStringLiteral("Could not encrypt the reply");
+    msg.body = QString::fromLatin1(bodyCipher.toBase64());
+    return publish(msg, anonymous, /*isPrivate=*/true, QStringList());
+  }
+
+  msg.body = body;
   return publish(msg, anonymous);
 }
 
-QString LogosForumBackend::publish(ForumMessage msg, bool anonymous) {
+QString LogosForumBackend::createPrivateTopic(QString title, QString body,
+                                                QStringList memberEncPublicKeys,
+                                                QString alias, bool anonymous) {
+  if (title.isEmpty())
+    return QStringLiteral("A topic needs a title");
+
+  const int idx = indexOfAccount(m_keyId);
+  if (idx < 0 || m_accounts.at(idx).encPublicKey.isEmpty())
+    return QStringLiteral("Encryption identity not ready");
+  const QByteArray myEncPub = m_accounts.at(idx).encPublicKey;
+
+  const QByteArray topicKey = private_topic_crypto::generateSymmetricKey();
+  if (topicKey.isEmpty())
+    return QStringLiteral("Could not generate a topic key");
+
+  // Self-wrap first, so we can always recover the key from the synced
+  // document alone even if the local m_privateTopicKeys cache is ever lost.
+  QStringList wraps;
+  const QByteArray selfWrap = private_topic_crypto::sealedBoxSeal(topicKey, myEncPub);
+  if (selfWrap.isEmpty())
+    return QStringLiteral("Could not seal the topic key");
+  wraps.append(QString::fromLatin1(selfWrap.toBase64()));
+
+  for (const QString &memberKeyBase64 : memberEncPublicKeys) {
+    const QByteArray memberPub =
+        QByteArray::fromBase64(memberKeyBase64.trimmed().toLatin1());
+    if (memberPub.size() != private_topic_crypto::kX25519KeyBytes)
+      return QStringLiteral("Invalid member public key: %1").arg(memberKeyBase64);
+    const QByteArray wrap = private_topic_crypto::sealedBoxSeal(topicKey, memberPub);
+    if (wrap.isEmpty())
+      return QStringLiteral("Could not seal the topic key for a member");
+    wraps.append(QString::fromLatin1(wrap.toBase64()));
+  }
+
+  // Random id, not topicIdFor(title): that derivation hashes the *plaintext*
+  // title for public topics' placeholder-recovery trick, which has no
+  // equivalent here -- a non-member can't recover anything from a private
+  // topic's id regardless, and reconstructTopic() only ever applies to the
+  // public, content-addressed scheme.
+  const QString topicId = newId();
+
+  ForumMessage msg;
+  msg.type = QStringLiteral("topic");
+  msg.id = topicId;
+  msg.alias = alias.trimmed();
+
+  const QByteArray titleCipher = private_topic_crypto::aeadEncrypt(topicKey, title.toUtf8());
+  const QByteArray bodyCipher = private_topic_crypto::aeadEncrypt(topicKey, body.toUtf8());
+  if (titleCipher.isEmpty() || bodyCipher.isEmpty())
+    return QStringLiteral("Could not encrypt the topic");
+  msg.title = QString::fromLatin1(titleCipher.toBase64());
+  msg.body = QString::fromLatin1(bodyCipher.toBase64());
+
+  const QString err = publish(msg, anonymous, /*isPrivate=*/true, wraps);
+  if (!err.isEmpty())
+    return err;
+
+  m_privateTopicKeys.insert(topicId, topicKey);
+  m_knownPrivateTopics.insert(topicId);
+  savePrivateTopicKeys();
+  return QString(); // empty == success
+}
+
+QString LogosForumBackend::inviteToPrivateTopic(QString topicId,
+                                                  QString memberEncPublicKey) {
+  const auto keyIt = m_privateTopicKeys.constFind(topicId);
+  if (keyIt == m_privateTopicKeys.constEnd())
+    return QStringLiteral("You don't have access to this private topic");
+
+  const QByteArray memberPub =
+      QByteArray::fromBase64(memberEncPublicKey.trimmed().toLatin1());
+  if (memberPub.size() != private_topic_crypto::kX25519KeyBytes)
+    return QStringLiteral("Invalid member public key");
+
+  const QByteArray wrap = private_topic_crypto::sealedBoxSeal(keyIt.value(), memberPub);
+  if (wrap.isEmpty())
+    return QStringLiteral("Could not seal the topic key for this member");
+
+  if (!m_engine)
+    return QStringLiteral("Store not ready");
+  const cloud_data_core::EngineResult existing =
+      m_engine->get(kTopicsCollection, topicId.toStdString());
+  if (!existing.success || !existing.value.is_object())
+    return QStringLiteral("Could not find that topic locally");
+
+  // Re-put() the whole document with one more wrap appended -- put() fully
+  // overwrites rather than patches, and the signature (if any) never covered
+  // `wraps` (see forumMessageSigningBytes), so appending here doesn't
+  // invalidate it.
+  const nlohmann::json &obj = existing.value;
+  auto getStr = [&obj](const char *key) -> QString {
+    return obj.contains(key) && obj[key].is_string()
+               ? QString::fromStdString(obj[key].get<std::string>())
+               : QString();
+  };
+
+  QJsonObject doc{
+      {"type", QStringLiteral("topic")},
+      {"title", getStr("title")},
+      {"body", getStr("body")},
+      {"author", getStr("author")},
+      {"sig", getStr("sig")},
+      {"alias", getStr("alias")},
+      {"ts", getStr("ts")},
+      {"private", true},
+  };
+
+  QStringList wraps;
+  if (obj.contains("wraps") && obj["wraps"].is_array())
+    for (const auto &w : obj["wraps"])
+      if (w.is_string())
+        wraps.append(QString::fromStdString(w.get<std::string>()));
+  wraps.append(QString::fromLatin1(wrap.toBase64()));
+  doc.insert("wraps", QJsonArray::fromStringList(wraps));
+
+  const cloud_data_core::EngineResult r = m_engine->put(
+      kTopicsCollection, topicId.toStdString(),
+      QString::fromUtf8(QJsonDocument(doc).toJson(QJsonDocument::Compact)).toStdString());
+  if (!r.success)
+    return QString::fromStdString(r.error);
+
+  logEvent("invited a member to private topic " + topicId.toStdString());
+  return QString(); // empty == success
+}
+
+QString LogosForumBackend::publish(ForumMessage msg, bool anonymous,
+                                     bool isPrivate, const QStringList &wrapsBase64) {
   // Unconditional entry log — the two early-return guards below fail closed
   // and silently (no send, no local echo, so nothing reaches the topics/reply
   // list), so this is what distinguishes "never got here" from "got here and
@@ -839,7 +1087,7 @@ QString LogosForumBackend::publish(ForumMessage msg, bool anonymous) {
   logEvent("publish(" + msg.type.toStdString() + " id=" + msg.id.toStdString() +
            "): contextReady=" + std::to_string(isContextReady()) +
            " nodeReady=" + std::to_string(nodeReady()) + " anonymous=" +
-           std::to_string(anonymous) +
+           std::to_string(anonymous) + " private=" + std::to_string(isPrivate) +
            " myKeyId=" + (m_keyId.isEmpty() ? "<empty>" : m_keyId.toStdString()));
 
   if (!isContextReady() || !m_engine)
@@ -903,6 +1151,16 @@ QString LogosForumBackend::publish(ForumMessage msg, bool anonymous) {
     doc.insert("title", msg.title);
   else
     doc.insert("topicId", msg.topicId);
+  if (isPrivate) {
+    // title/body are already ciphertext (base64) by this point -- see
+    // createPrivateTopic/replyToTopic, which encrypt before calling here.
+    // wrapsBase64 is only non-empty for a brand-new private topic; a reply
+    // to one carries isPrivate=true with no wraps of its own (its topic's
+    // wraps are what gate readability).
+    doc.insert("private", true);
+    if (!wrapsBase64.isEmpty())
+      doc.insert("wraps", QJsonArray::fromStringList(wrapsBase64));
+  }
 
   const std::string collection = isTopic ? kTopicsCollection : kRepliesCollection;
   const cloud_data_core::EngineResult r = m_engine->put(
@@ -1037,25 +1295,40 @@ QString LogosForumBackend::loadBacklog() {
       if (obj.value(QStringLiteral("$deleted")).toBool())
         continue;
 
+      const QString docId = obj.value(QStringLiteral("docId")).toString();
+      const bool isPrivate = obj.value(QStringLiteral("private")).toBool();
+      bool locked = false;
+      QString body = obj.value(QStringLiteral("body")).toString();
+
       QJsonObject entry{
           {"kind", isTopics ? QStringLiteral("topic") : QStringLiteral("reply")},
-          {"id", obj.value(QStringLiteral("docId")).toString()},
-          {"body", obj.value(QStringLiteral("body")).toString()},
+          {"id", docId},
           {"author", obj.value(QStringLiteral("author")).toString()},
           {"alias", obj.value(QStringLiteral("alias")).toString()},
           {"ts", QString::number(ts)},
       };
       if (isTopics) {
-        const QString title = obj.value(QStringLiteral("title")).toString();
+        QString title = obj.value(QStringLiteral("title")).toString();
         if (title.isEmpty())
-          continue; // a topic must have a title
+          continue; // a topic must have a title (ciphertext is never empty)
+        if (isPrivate) {
+          QStringList wraps;
+          for (const auto &w : obj.value(QStringLiteral("wraps")).toArray())
+            wraps.append(w.toString());
+          resolvePrivateTopic(docId, wraps, &title, &body, &locked);
+        }
         entry.insert(QStringLiteral("title"), title);
       } else {
         const QString topicId = obj.value(QStringLiteral("topicId")).toString();
         if (topicId.isEmpty())
           continue; // a reply must reference its topic
+        if (isPrivate)
+          resolvePrivateReply(topicId, &body);
         entry.insert(QStringLiteral("topicId"), topicId);
       }
+      entry.insert(QStringLiteral("body"), body);
+      entry.insert(QStringLiteral("private"), isPrivate);
+      entry.insert(QStringLiteral("locked"), locked);
       backlog.append(entry);
     }
   }
@@ -1090,21 +1363,32 @@ void LogosForumBackend::handleDocumentChanged(const std::string &collectionId,
   msg.alias = obj.value(QStringLiteral("alias")).toString();
   const qint64 ts = obj.value(QStringLiteral("ts")).toString().toLongLong();
 
+  const bool isPrivate = obj.value(QStringLiteral("private")).toBool();
+  bool locked = false;
+
   if (collectionId == kTopicsCollection) {
     msg.type = QStringLiteral("topic");
     msg.title = obj.value(QStringLiteral("title")).toString();
     if (msg.title.isEmpty())
-      return; // a topic must have a title
+      return; // a topic must have a title (ciphertext is never empty either)
+    if (isPrivate) {
+      QStringList wraps;
+      for (const QJsonValue &w : obj.value(QStringLiteral("wraps")).toArray())
+        wraps.append(w.toString());
+      resolvePrivateTopic(msg.id, wraps, &msg.title, &msg.body, &locked);
+    }
   } else if (collectionId == kRepliesCollection) {
     msg.type = QStringLiteral("reply");
     msg.topicId = obj.value(QStringLiteral("topicId")).toString();
     if (msg.topicId.isEmpty())
       return; // a reply must reference its topic
+    if (isPrivate)
+      resolvePrivateReply(msg.topicId, &msg.body);
   } else {
     return; // not a collection this app knows
   }
 
-  emitForumMessage(msg, ts != 0 ? ts : nowNs());
+  emitForumMessage(msg, ts != 0 ? ts : nowNs(), isPrivate, locked);
 }
 
 void LogosForumBackend::notePublished(const std::string &requestId,
@@ -1126,9 +1410,70 @@ void LogosForumBackend::notePublished(const std::string &requestId,
 }
 
 void LogosForumBackend::emitForumMessage(const ForumMessage &msg,
-                                           qint64 timestamp) {
+                                           qint64 timestamp, bool isPrivate,
+                                           bool locked) {
   if (msg.type == QLatin1String("topic"))
-    emit topicReceived(msg.id, msg.title, msg.body, msg.author, msg.alias, timestamp);
+    emit topicReceived(msg.id, msg.title, msg.body, msg.author, msg.alias,
+                       isPrivate, locked, timestamp);
   else if (msg.type == QLatin1String("reply"))
     emit replyReceived(msg.id, msg.topicId, msg.body, msg.author, msg.alias, timestamp);
+}
+
+void LogosForumBackend::resolvePrivateTopic(const QString &topicId,
+                                              const QStringList &wrapsBase64,
+                                              QString *title, QString *body,
+                                              bool *locked) {
+  m_knownPrivateTopics.insert(topicId);
+
+  QByteArray topicKey = m_privateTopicKeys.value(topicId);
+  if (topicKey.isEmpty()) {
+    if (tryUnlockPrivateTopic(wrapsBase64, &topicKey)) {
+      m_privateTopicKeys.insert(topicId, topicKey);
+      savePrivateTopicKeys();
+    }
+  }
+
+  if (topicKey.isEmpty()) {
+    *locked = true;
+    title->clear();
+    body->clear();
+    return;
+  }
+
+  QByteArray titlePlain, bodyPlain;
+  const bool titleOk = private_topic_crypto::aeadDecrypt(
+      topicKey, QByteArray::fromBase64(title->toLatin1()), titlePlain);
+  const bool bodyOk = private_topic_crypto::aeadDecrypt(
+      topicKey, QByteArray::fromBase64(body->toLatin1()), bodyPlain);
+  if (!titleOk || !bodyOk) {
+    // We hold *a* wrap but it didn't decrypt this content -- shouldn't
+    // normally happen (same topic key for every post under one topic id),
+    // but fail closed rather than show corrupted text.
+    logEvent("private topic " + topicId.toStdString() +
+             ": held a key but decryption failed -- treating as locked");
+    *locked = true;
+    title->clear();
+    body->clear();
+    return;
+  }
+  *locked = false;
+  *title = QString::fromUtf8(titlePlain);
+  *body = QString::fromUtf8(bodyPlain);
+}
+
+void LogosForumBackend::resolvePrivateReply(const QString &topicId, QString *body) {
+  const auto keyIt = m_privateTopicKeys.constFind(topicId);
+  if (keyIt == m_privateTopicKeys.constEnd()) {
+    body->clear(); // locked -- same body-is-empty convention as a locked topic
+    return;
+  }
+  QByteArray plain;
+  if (!private_topic_crypto::aeadDecrypt(
+          keyIt.value(), QByteArray::fromBase64(body->toLatin1()), plain)) {
+    logEvent("private reply under topic " + topicId.toStdString() +
+             ": held the topic key but decryption failed");
+    body->clear();
+    return;
+  }
+  *body = QString::fromUtf8(plain);
 }
