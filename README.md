@@ -79,23 +79,48 @@ host** for this project — all builds run inside a disposable Docker container
 untouched.
 
 ```sh
-# Build the module (first build compiles a lot of Qt/C++ from source; slow)
+# Build the module (first run downloads/builds a lot of Qt/C++; a few minutes)
 ./docker/nix-shell.sh nix build -L
+
+# Build the portable Basecamp artifact (.lgx) -- see below
+./docker/nix-shell.sh nix build .#lgx -L
 
 # Drop into an interactive shell inside the container
 ./docker/nix-shell.sh
-
-# Inside the container: fast dev loop (single-module harness, not Basecamp)
-nix run
 ```
 
+`docker/nix-shell.sh` mounts a **named Docker volume** at `/nix` (not the
+`--rm`'d container layer), so the Nix store persists across invocations --
+without that, every single command would re-fetch the Qt binary cache and
+re-clone any non-Nix-cached git dependencies from scratch.
+
+**`nix run` (the standalone two-instance dev harness) is not a quick command.**
+Unlike `nix build`, it compiles `delivery_module`'s entire native networking
+stack (nwaku and its own native dependencies -- lsquic, ls-qpack, etc.) from
+source, since there's no public binary cache for it. In this project's actual
+dev environment (Docker Desktop on macOS, to keep Nix off the host) that did
+not finish even after ~47 minutes. It may complete in a beefier/native-Linux
+environment, or with a pre-warmed cache; budget for it, don't expect it fast.
+
+### Packaging for Basecamp
+
+`nix build .#lgx` produces a portable module artifact (verified: correct
+`manifest.json`, a platform variant with `logos_forum_plugin.so` +
+`qml/Main.qml` + `qml/WebResources.js`, no vendored dependency binaries --
+Basecamp supplies `delivery_module`/`storage_module`/`keystore_signer`
+separately via its package manager). This target is *not* the heavy one above
+-- it reuses the already-built module artifact and just repackages it.
+
 TODO (tracked in the issue tracker):
-- Verify `nix run` end-to-end against Logos testnet 0.4 (two instances exchanging
-  posts).
-- Verify loading the built `.lgx` in an actual Basecamp install.
+- Verify `nix run` actually bootstraps against Logos testnet 0.4 (two
+  instances exchanging posts) -- blocked on build time/resources, see above
+  and `FURPS.md`.
+- Verify loading the built `.lgx` in an actual Basecamp install (we don't have
+  one in this environment; building `logos-basecamp` itself is a comparably
+  heavy from-source compile).
 - Publish a pre-built artifact to a Logos module catalog.
-- Record the narrated demo video and complete the FURPS self-assessment
-  (`FURPS.md`, once written).
+- Record the narrated demo video and finish the FURPS self-assessment
+  (`FURPS.md`).
 
 ## License
 
