@@ -127,6 +127,22 @@ harder for *them* to recognize as theirs, trading a marginal privacy gain for
 a confusing experience — the RFP asks that this tradeoff be *considered*, not
 that automatic rotation be built.
 
+**UI logic verified directly**, independent of the native build/runtime
+limitations above: extracted the embedded HTML from `WebResources.js`, served
+it standalone, and drove it in a real Chromium browser via
+`window.__onBackendEvent(...)` calls simulating backend PROPs/signals (the
+exact shape the QML bridge sends). Confirmed working: topic/reply creation
+with correct dispatch payloads for all three posting modes, signed/alias/
+anonymous author-label rendering, placeholder-topic backfill for an orphaned
+reply and its restore flow, account create/rename modals, account selection,
+and the error banner. Found and fixed one real bug this way: the Delete
+account button was a silent no-op (not visually disabled) when only one
+account existed — now mirrors the backend's refusal, matching the original
+native QML's `enabled: accountsModel.count > 1`. This is real verification of
+the UI/bridge contract, not just "it builds" — what it does *not* cover is the
+QtWebView host itself (the actual native embedding), which needs the
+Basecamp/testnet verification noted above.
+
 ### Reliability
 
 Posts are written to the local store and queued for broadcast whether or not
