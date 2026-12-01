@@ -1,0 +1,151 @@
+# Solution: LP-0026 — Logos Forum
+
+**Submitted by:** TBD
+
+> **Draft — in progress.** This is maintained alongside development, not written
+> after the fact. Checkboxes and claims reflect what has actually been verified
+> at each point; see the [issue tracker](https://github.com/lgahdl/logos-forum/issues)
+> for current status.
+
+## Summary
+
+Logos Forum is a Basecamp `ui_qml` module for public, topic/reply forum
+discussion over the Logos stack, with three selectable posting identities per
+post (signed account, free-text alias, or fully anonymous) so a user can choose
+how much of themselves to attach to any given post — directly addressing
+LP-0026's privacy-under-discussion goal without forcing a single identity model
+on every user.
+
+## Repository
+
+- **Repo:** <https://github.com/lgahdl/logos-forum>
+
+## Approach
+
+Forked [jzaki/forum-sample-app](https://github.com/jzaki/forum-sample-app) (the
+RFP's own reference example) rather than starting from zero: it already
+implements the hard, non-obvious parts correctly — a local-first CRDT store
+(`cloud_data_core`) synced over `delivery_module`, content-addressed topic ids
+(hash of the title, so a reply that outruns its topic can be reconciled once
+the title is known), per-post delivery-state tracking, and multi-account
+signing identities via `keystore_signer`. Reinventing that would have spent the
+whole budget re-deriving decisions the example had already made and documented.
+
+Two deliberate departures from the fork:
+
+1. **UI: HTML/JS/CSS in a QtWebView, not native QML.** The sample's UI is a
+   hand-built QML master-detail view. We instead host a single self-contained
+   HTML page in a `QtWebView` (`src/qml/WebResources.js`), with the QML layer
+   reduced to a pure bridge (forward backend PROPs/SIGNALs to the page; drain
+   an action queue from the page back into backend SLOT calls — QtWebView has
+   no `QWebChannel`, so this mirrors `logos-co/logos-webview-app`'s drain-pump
+   pattern). Rejected alternative: keep the native QML UI — it works, but
+   iterating on layout/interaction polish in QML is slower, and the RFP
+   explicitly scores on "feel/polish" and coherent navigation, which is a
+   better fit for ordinary web UI tooling.
+2. **Identity: alias and anonymous posting modes, on top of the fork's accounts.**
+   The fork already covers "unique id" (a signed account) and manual identity
+   rotation (switch/delete accounts). It had no way to post without a signing
+   key at all. Added `alias` (a free-text label, not bound to any key) and
+   `anonymous` (no author, no alias, no signature) as explicit per-post choices
+   in the message envelope, `.rep` contract, and backend — see
+   `src/forum_message.h`, `src/logos_forum.rep`, `src/logos_forum_backend.cpp`.
+
+### Why the Logos stack
+
+A forum for discussion people are afraid to have in the open needs: (a) no
+single server that can be subpoenaed, pressured, or simply taken down to erase
+a conversation, and (b) no central identity system that a host operator could
+be compelled to deanonymize. `delivery_module` (Waku-based pub/sub messaging)
+gives (a) — posts propagate peer-to-peer over content topics, with no forum
+server in the loop at all. `keystore_signer`'s per-caller key isolation plus
+the alias/anonymous modes give (b) — a user's identity is whatever they choose
+it to be per post, not an account a platform operator controls. A centralized
+alternative (even a well-run one) reintroduces exactly the single point of
+legal/technical pressure this RFP's motivation section is about.
+
+### What was tried and didn't fit
+
+Considered keeping `example_forum`'s exact LIP-23 content-topic app-name
+(`"example-forum"`) to minimize the diff. Rejected: that would make our forum
+share a network topic with every other deployment of the unmodified sample
+app, mixing unrelated traffic. Changed to `"logos-forum"`
+(`src/logos_forum_backend.cpp`'s `kAppName`).
+
+## Success Criteria Checklist
+
+- [x] Ability to have one or more accounts to post from — multi-account
+      signing identity (create/select/rename/delete), inherited from the fork.
+- [x] Ability to create new topics and reply to existing ones.
+- [x] Option to reply via unique id, alias (with optional uid), or without
+      revealing any id — signed / alias / anonymous posting modes.
+- [x] Considered privacy implications of a stable identity vs. rotation — see
+      Reliability/Usability notes below; rotation is manual (switch or delete
+      an account) rather than automatic, a deliberate choice (see Usability).
+- [ ] Testnet 0.4 end-to-end — pending verification (`nix run` two-instance
+      test, then a real Basecamp load).
+- [ ] Basecamp GUI loadable with local build instructions — build via Nix
+      works in isolation (Docker container); loading the built artifact in an
+      actual Basecamp install is not yet verified.
+- [ ] Served pre-built in a Logos module catalog — not yet done.
+- [ ] CI green on default branch — no CI configured yet.
+- [ ] Narrated video demo — not yet recorded.
+
+## FURPS Self-Assessment
+
+### Functionality
+
+Topics and replies, three posting modes (signed/alias/anonymous) selectable
+per post, multi-account identity management, local persistence with backlog
+restore on restart, and placeholder-topic recovery for out-of-order replies.
+Not implemented: images/attachments (RFP marks this V2/optional), private
+(encrypted-for-a-group) posts, multiple distinct forums (everything is one
+shared forum, matching the RFP's base scope).
+
+### Usability
+
+Single-pane topic list + thread view, inline composer, visible delivery state
+per post (pending/propagated/sent/failed) so a post into an empty network
+doesn't look identical to a healthy send. Identity rotation is manual by
+design: automatic rotation would make a user's own post history
+harder for *them* to recognize as theirs, trading a marginal privacy gain for
+a confusing experience — the RFP asks that this tradeoff be *considered*, not
+that automatic rotation be built.
+
+### Reliability
+
+Posts are written to the local store and queued for broadcast whether or not
+the network node is up (gated on store readiness, not node readiness).
+Inherited from the fork's `cloud_data_core` engine: a cold-start backfill on
+subscribe via `delivery_module.storeQuery` (Waku store protocol) for messages
+missed while offline, and an outbox that re-issues an unresolved send until
+delivery_module reports success or failure. Caveat: `storeQuery` is flagged
+upstream as unstable, so this needs live verification against testnet 0.4
+before being claimed as working, not just present in the code.
+
+### Performance
+
+Not yet measured. The engine subscribes to exactly two content topics
+(topics + replies, unbucketed) rather than per-document topics, which is a
+deliberate choice to receive every post in the forum rather than flood
+many narrow topics.
+
+### Supportability
+
+Inherited architecture docs (`helper-mds/`, `skills/`) describe the general
+Logos module mechanics and are still accurate. Module-specific design
+decisions are documented as code comments at the point of the decision
+(`src/logos_forum_backend.{h,cpp}`, `src/forum_message.h`) rather than in a
+separate design doc that could drift from the code. No automated test suite
+yet (the fork had none either); CI not yet configured.
+
+## Supporting Materials
+
+- RFP: <https://github.com/logos-co/lambda-prize/blob/master/prizes/LP-0026.md>
+- Reference example: <https://github.com/jzaki/forum-sample-app>
+- Demo video: TBD
+
+## Terms & Conditions
+
+Not yet submitted — this document will be finalized and the T&Cs box checked
+at actual submission time, not before the work it describes is verified.
