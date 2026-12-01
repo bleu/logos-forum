@@ -382,7 +382,11 @@ var html = `<!DOCTYPE html>
     idLabel.textContent = hasIdentity ? "Posting as" : "Preparing identity…";
     document.getElementById("newAccountBtn").classList.toggle("hidden", !hasIdentity);
     document.getElementById("renameAccountBtn").classList.toggle("hidden", !hasIdentity);
-    document.getElementById("deleteAccountBtn").classList.toggle("hidden", !hasIdentity);
+    var deleteBtn = document.getElementById("deleteAccountBtn");
+    deleteBtn.classList.toggle("hidden", !hasIdentity);
+    // Mirrors the backend's refusal to delete the last remaining account --
+    // visually disabled rather than a silent no-op on click.
+    deleteBtn.disabled = state.accounts.length <= 1;
     sel.classList.toggle("hidden", !hasIdentity);
 
     sel.innerHTML = "";
