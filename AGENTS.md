@@ -1,4 +1,26 @@
 
+# This project: logos_forum (LP-0026)
+
+Forked from [jzaki/forum-sample-app](https://github.com/jzaki/forum-sample-app).
+See [README.md](README.md) for architecture and [FURPS.md](FURPS.md) for
+submission status. Work is tracked as GitHub issues, not a local TODO file.
+
+- **Nix is not installed on the host.** All builds run inside
+  `./docker/nix-shell.sh <command>` (a disposable container wrapping
+  `nixos/nix` with flakes enabled). Don't try `nix build` directly on the host.
+- **`nix build` takes a while on first run** (compiles a lot of Qt/C++ from
+  source with no binary cache configured) — run it with `run_in_background` and
+  wait for the notification rather than blocking on it.
+- **Gotcha: no semicolons anywhere in `metadata.json`.** `CMakeLists.txt` does
+  `string(JSON MODULE_NAME GET ${METADATA_JSON} name)` with an *unquoted*
+  variable — CMake splits unquoted arguments on `;`, so a semicolon in any
+  JSON field (most likely `description`) silently corrupts what CMake sees,
+  surfacing as a confusing "JSON failed parsing" error pointing at an
+  unrelated line/column. Use a period or dash instead.
+- The UI is HTML/JS/CSS in a QtWebView (`src/qml/WebResources.js`,
+  `src/qml/Main.qml`), not native QML widgets — see README's Architecture
+  section before touching either file.
+
 # Idea to Logos App (NOT web frameworks)
 
 See [helper-mds/module-considerations.md](helper-mds/module-considerations.md#starting-with-an-idea)
