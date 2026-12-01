@@ -1,155 +1,111 @@
-# Anonymous Forums
+# Logos Forum
 
-## tl;dr Usage
+A privacy-preserving forum app for the Logos stack, built for
+[Lambda Prize LP-0026](https://github.com/logos-co/lambda-prize/blob/master/prizes/LP-0026.md).
 
-For convenience, this Logos App can easily be installed through the [Zaki Bazaar](https://github.com/jzaki/zaki-bazaar) Package Repository.
-See instructions for how to add the repo, so you can then install the forum.
+Forked from [jzaki/forum-sample-app](https://github.com/jzaki/forum-sample-app) (the
+RFP's reference example) and extended with alias/anonymous posting modes and an
+HTML/JS forum UI in place of the sample's native QML UI.
 
+> **Status: work in progress.** This README is updated as functionality lands —
+> see the [issue tracker](https://github.com/lgahdl/logos-forum/issues) for what's
+> done vs. outstanding. Claims below are only made once verified; anything not yet
+> confirmed is marked TODO rather than assumed working.
 
-## Functional requirements (F of FURPS)
+## What it is
 
-Note: here "subscribed" and "topic" refer to app layer terminology.
-The first version is just text and ephemeral. V2 uses storage for larger sized content (images) and backing up/restoring chats
+A Basecamp `ui_qml` module: topics and replies are posted over
+[Logos Delivery](https://github.com/logos-co/logos-delivery-module) (Waku-based
+messaging), signed with [keystore_signer](https://github.com/jzaki/keystore-signer-module),
+and persisted in a local-first CRDT store (`cloud_data_core`, vendored under `lib/`)
+that can optionally back up to [Logos Storage](https://github.com/logos-co/logos-storage-module).
 
-### Forums
+### Functionality
 
-- A user installs the forum Basecamp app, which has an initial default forum called "Logos Forum"
-- V2: They can add/create other forums by name (or alternatively clone the forum app and change the default name).
+- **Topics & replies** — create a topic, reply to any topic, browse threads.
+- **Three posting modes**, chosen per post:
+  - **Signed** — posted under one of your install's accounts (a `keystore_signer`
+    key); the author address is shown and the post is cryptographically signed.
+  - **Alias** — a free-text display name of your choosing, with no signing key
+    attached at all (not bound to anything cryptographic).
+  - **Anonymous** — no author, no alias, no signature; nothing identifies who posted.
+- **Multiple accounts** — hold several signing identities, switch, rename, or
+  delete them (manual identity rotation). See [`skills/`](skills/) and
+  `src/logos_forum_backend.cpp`'s `loadAccounts()` for how accounts map onto
+  `keystore_signer` keys.
+- **Offline-friendly** — posts are written to the local store and queued for
+  broadcast whether or not the network node is up; the backlog restores on
+  restart (`loadBacklog()`), and a post's delivery state (`pending` ->
+  `propagated` -> `sent`/`failed`) is tracked and surfaced in the UI.
+- **Placeholder topic recovery** — a reply that outruns its topic (out-of-order
+  delivery) shows as a placeholder; pasting the topic's title (shared
+  out-of-band) restores it locally once its hash matches.
 
-### Posts
-
-- A user will receive posts to forums they're subscribed to ("Logos Forum" is initially subscribed to)
-- A user can send a few types of public messages to the forum:
-
-| Type           | Topic | Text | Img (v2) | reply | Author |
-| -------------- | ----- | ---- | -------- | ----- | ------ |
-| New topic      | New   | post | opt.     | NA    | sig    |
-| Existing topic | (id)  | post | opt.     | opt.  | sig    |
-
-- Public posts directed to a subscribed forum are received and stored locally to render in a UI
-- V2: Images
-- V2: Private posts can also be sent to a forum, encrypted for a particular group
-
-### Identity (v2?)
-
-- A user has one (v2: or many) unique identifiers
-- Posts are signed
-- On installation, the app generates a new id for the user
-  - A user may wish to import their own id
-- It should be practically impossible for a user to create the identity of another user
-
-### V2: Post history
-
-- A user can browse past posts that were sent when they were not subscribed to receive them
-
-### Usage overview
-
-```mermaid
-graph TD
-    User["User"]
-    Identity["Identity<br>(pub/priv key pair)"]
-    ForumApp["Forum App<br>(Basecamp)"]
-    Forum["Forum<br>(e.g. 'Logos Forum')"]
-    Topic["Forum Topic<br>& Posts"]
-    Post["Post<br>(signed by Identity)"]
-    Network["Network<br>(posts)"]
-    LocalStorage["Local<br>Storage"]
-    RemoteStorage["Logos-Storage<br>(V2: offline sync)"]
-
-    User -->|installs| ForumApp
-    ForumApp -->|generates| Identity
-    ForumApp -->|subscribes to| Forum
-    User -->|creates| Post
-    Identity -->|signs| Post
-    Post -->|new topic →<br>forum hash + name| Network
-    Post -->|old topic →<br>Forum hash + name + topic| Network
-    Network -->|received| Forum
-    Forum -->|contains| Topic
-    Forum -->|persists to| LocalStorage
-    Forum -.->|V2: remote sync| RemoteStorage
+## Architecture
 
 ```
-
-## Arch/components (ADR)
-
-Note:
-- Based on current state of modules depended on, will evolve with updates to functionality & documentation.
-- [ref-repos](ref-repos) refers to manully checked out repos for AI agents to refer to, .gitignor'ed since they are not part of the app. If referenced often, can hit repo hosting api limits.
-
-### Overview
-
-Like logos-chat, but public with shared messaging topics to subscribe to.
-
-```mermaid
-graph TD
-    ForumUI <-->|linked| AppBackend["App<br>Backend"]
-    AppBackend <-->|send/receive<br>posts per forum| ForumComms[Forum Comms<br>module]
-    ForumComms <-->|send/receive<br>msgs per topic| logos-delivery
-    ForumComms <--> MsgCodec[msg codec<br>lib/module]
-    AppBackend <-->|persist/restore<br>state| ForumStorage[Forum Storage<br>module]
-    LocalStorage -->|read| ForumStorage
-    ForumStorage -->|write| LocalStorage[Local<br>Storage]
-    ForumStorage <-.-> SyncStore[V2:<br>Sync Store<br>module]
-    ForumStorage -.-> BlobCodec[blob codec<br>lib/module]
-    SyncStore -.->|store| LocalStorage
-    LocalStorage -.->|share| SyncStore
-    SyncStore <-.->|sync| logos-storage
+HTML/JS/CSS forum UI (src/qml/WebResources.js)
+        |  (postMessage-style bridge: outbox queue + event push)
+QML bridge (src/qml/Main.qml) — QtWebView host, no UI logic of its own
+        |  (QtRO replica — PROPs/SLOTs/SIGNALs from src/logos_forum.rep)
+C++ backend (src/logos_forum_backend.{h,cpp})
+        |
+cloud_data_core (lib/) — local-first CRDT store, SQLite-backed
+        |                                   |
+DeliveryModuleTransport              StorageModuleBlobStore
+        |                                   |
+   delivery_module                    storage_module
+   (keystore_signer for signing)
 ```
 
-#### Assumptions
+The UI is a single self-contained HTML document embedded in `WebResources.js`
+(QtWebView has no reliable `qrc:`/`file:` loading story across platforms, so it's
+loaded via `WebView.loadHtml()` rather than as a sibling resource). All forum
+state (topic list, threads, placeholders) lives in the page's own JS; the QML
+layer is a pure bridge forwarding backend PROPs/SIGNALs to the page and backend
+SLOT calls back from it.
 
-- msg topics assumed to be long lived, so can be used between generic delivery and storage sync ("Sync Store")
+See [`helper-mds/`](helper-mds/) for how Logos modules load/run in Basecamp, and
+[`skills/`](skills/) for the authoring procedures this module follows
+(renaming, using another module, using the design system, etc.) — both
+inherited from the upstream example and still accurate for the general Logos
+module mechanics.
 
-### Forum UI
+## Build & run
 
-The user interacts with the UI as specified in [functional reqs](#functional-requirements).
-Action is taken via the C++ backend:
+Nix is required by the Logos module toolchain but is **not installed on the
+host** for this project — all builds run inside a disposable Docker container
+(`docker/Dockerfile.nix`) with Nix + flakes enabled, so the host system stays
+untouched.
 
-- modify forum & topic subscriptions
-- send/receive posts
-- persist/load state to/from local storage
+```sh
+# Build the module (first build compiles a lot of Qt/C++ from source; slow)
+./docker/nix-shell.sh nix build -L
 
-### Forum Comms module
+# Drop into an interactive shell inside the container
+./docker/nix-shell.sh
 
-- Wraps logos-delivery
-- Manages msg-topic subscriptions
-- Uses a module (starting as just a lib) to encode/decode forum posts to/from msgs
-  - helper functions between forum name/topics converstions can be here
-- Send/receive forum posts as delivery msgs
+# Inside the container: fast dev loop (single-module harness, not Basecamp)
+nix run
+```
 
-### Forum Storage module
+TODO (tracked in the issue tracker):
+- Verify `nix run` end-to-end against Logos testnet 0.4 (two instances exchanging
+  posts).
+- Verify loading the built `.lgx` in an actual Basecamp install.
+- Publish a pre-built artifact to a Logos module catalog.
+- Record the narrated demo video and complete the FURPS self-assessment
+  (`FURPS.md`, once written).
 
-- Saves forum posts to local storage, so previously received msgs can be restored.
-- Uses a module (start as a lib) to encode/decode many delivery msgs into blobs
-  - blobs scoped per forum/topic, and time-based
-- V2: sync blobs with others on the network via a wrapper to logos-storage
+## License
+
+Dual-licensed under [MIT](LICENSE-MIT) and [Apache 2.0](LICENSE-APACHE-v2), per
+the Lambda Prize eligibility requirements.
 
 ---
 
-### Forums (aka "cells")
-
-Each forum should start with a name, this can be used with a domain prefix to uniquely specify messages on the network intended for a forum.
-For example: hash("Forum") + "Logos Forum" can be an initial forum people join, and discover other forums.
-
-### Posts
-
-- created locally and shared on the forum topic
-- To begin a all posts can be shared to: hash("Forum") + "Logos Forum"
-  - Consider only sending new forum topics to entire forum's messaging topic
-  - Then posts to existing forum topics sent to: hash("Forum") + "Logos Forum"+ "Forum topic"
-
-### Identity
-
-- public/private identity key pair
-- Posts signed by private key so post authors can be verified
-
-### V2: Post History
-
-- Data blobs of past msgs per topic saved to storage
-- app can participate in backup
-- A form of pagination to incrementally trace back msg history
-
-
----
-
-> This is an independent community project intended to demonstrate some of the capabilities and potential uses of the Logos technology stack. It has been developed independently by its contributor(s) and is not built for, on behalf of, or as part of the work of Logos or the Institute of Free Technology. It has not been reviewed, audited, approved, or endorsed by Logos or the Institute of Free Technology. The project, including its code, documentation, views, and functionality, is the sole responsibility of its contributor(s) and should not be attributed to Logos or the Institute of Free Technology.
+> This is an independent community project intended to demonstrate some of the
+> capabilities and potential uses of the Logos technology stack. It has not been
+> reviewed, audited, approved, or endorsed by Logos or the Institute of Free
+> Technology. The project, including its code, documentation, views, and
+> functionality, is the sole responsibility of its contributor(s).

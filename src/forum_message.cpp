@@ -25,13 +25,15 @@ QString topicIdFor(const QString &title) {
 QByteArray forumMessageSigningBytes(const ForumMessage &msg) {
   // Same frozen-canonical-form technique as topicIdFor() above, so the bytes
   // that get hashed don't depend on JSON key order/whitespace and stay stable
-  // even if the wire envelope's JSON shape changes later. "v1" tags the form
-  // itself, distinct from the envelope's own `msg.version`.
-  QString canonical = QStringLiteral("v1\n") + msg.type + QLatin1Char('\n') + msg.id;
+  // even if the wire envelope's JSON shape changes later. "v2" tags the form
+  // itself, distinct from the envelope's own `msg.version` — bumped from v1
+  // to fold `alias` into the signed bytes.
+  QString canonical = QStringLiteral("v2\n") + msg.type + QLatin1Char('\n') + msg.id;
   if (msg.type == QLatin1String(kTypeTopic))
     canonical += QLatin1Char('\n') + msg.title;
   else if (msg.type == QLatin1String(kTypeReply))
     canonical += QLatin1Char('\n') + msg.topicId;
   canonical += QLatin1Char('\n') + msg.body;
+  canonical += QLatin1Char('\n') + msg.alias;
   return canonical.toUtf8();
 }

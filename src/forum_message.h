@@ -11,7 +11,7 @@
  * `id`/`topicId` thread replies under their topic.
  *
  * It is no longer a wire format. Posts travel as CRDT ops over
- * cloud_data_core (see ExampleForumBackend), which owns their encoding; what
+ * cloud_data_core (see LogosForumBackend), which owns their encoding; what
  * survives here is the part this app owns — the canonical bytes a post's
  * signature covers, and the content-addressed derivation of a topic's id.
  */
@@ -22,15 +22,18 @@ struct ForumMessage {
   QString topicId; ///< replies only: the topic.id this reply belongs to
   QString title;   ///< topics only
   QString body;    ///< both
-  QString author;  ///< signer's address (0x…), set by publish() before sending
-  QString sig;     ///< signature over forumMessageSigningBytes(msg), set by publish() before sending
+  QString author;  ///< signer's address (0x…); empty for an anonymous post
+  QString sig;     ///< signature over forumMessageSigningBytes(msg); empty for an anonymous post
+  QString alias;   ///< optional free-text display label, independent of `author`
 };
 
 // The bytes that get hashed and signed — a frozen canonical form independent
 // of JSON field order, mirroring topicIdFor()'s approach below. Deliberately
 // excludes `author`/`sig` themselves (a signature can't cover its own field).
-// Both signing (publish) and, once a verify path exists, checking a received
-// message must hash exactly these bytes.
+// Includes `alias` so a signed post's display label can't be altered in
+// transit without invalidating the signature. Both signing (publish) and,
+// once a verify path exists, checking a received message must hash exactly
+// these bytes. Unused for an anonymous post (no signature is produced).
 QByteArray forumMessageSigningBytes(const ForumMessage &msg);
 
 // Derive a topic's id from its title, as a content hash (SHA-256 hex over a

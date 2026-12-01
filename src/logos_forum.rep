@@ -1,15 +1,21 @@
-class ExampleForum
+class LogosForum
 {
     // Create a new forum topic, broadcast on the shared delivery topic.
-    // Returns an empty string on success, or an error description on failure.
-    SLOT(QString createTopic(QString title, QString body))
+    // `alias` is an optional free-text display label, shown instead of (or
+    // alongside) the signer's address — independent of the signing identity.
+    // `anonymous`, if true, posts with no signer at all: `author` and `sig`
+    // are left empty, and only `alias` (if non-empty) identifies the author
+    // to readers. Returns an empty string on success, or an error description
+    // on failure.
+    SLOT(QString createTopic(QString title, QString body, QString alias, bool anonymous))
 
-    // Reply to an existing topic (by its id). Returns "" on success.
-    SLOT(QString replyToTopic(QString topicId, QString body))
+    // Reply to an existing topic (by its id). See createTopic for `alias` /
+    // `anonymous`. Returns "" on success.
+    SLOT(QString replyToTopic(QString topicId, QString body, QString alias, bool anonymous))
 
     // Every post already in the local store, as a JSON array ordered topics
     // first and oldest first within each kind:
-    //   [{"kind":"topic","id":…,"title":…,"body":…,"author":…,"ts":…}, …]
+    //   [{"kind":"topic","id":…,"title":…,"body":…,"author":…,"alias":…,"ts":…}, …]
     //
     // A SLOT rather than a startup SIGNAL on purpose. The backend finishes its
     // bootstrap long before this view's replica has connected, and QtRO
@@ -88,12 +94,14 @@ class ExampleForum
     // `author` is the claimed signer's key id — NOT cryptographically verified
     // by this client (keystore_signer exposes signing but no verify/recover
     // call yet), so treat it as a display label, not proof.
-    // `timestamp` is nanoseconds since the Unix epoch.
-    SIGNAL(topicReceived(QString id, QString title, QString body, QString author, qint64 timestamp))
+    // `timestamp` is nanoseconds since the Unix epoch. `author` is empty for
+    // an anonymous post; `alias` is the free-text label the poster chose, if
+    // any (independent of `author` — may be set with or without it).
+    SIGNAL(topicReceived(QString id, QString title, QString body, QString author, QString alias, qint64 timestamp))
 
     // A reply to topic `topicId` arrived (or was just posted locally). See
-    // topicReceived for the `author` caveat.
-    SIGNAL(replyReceived(QString id, QString topicId, QString body, QString author, qint64 timestamp))
+    // topicReceived for the `author`/`alias` caveats.
+    SIGNAL(replyReceived(QString id, QString topicId, QString body, QString author, QString alias, qint64 timestamp))
 
     // Delivery state of a post *this* install made, keyed by its message id:
     // "pending" once delivery_module has accepted it locally, "propagated" once

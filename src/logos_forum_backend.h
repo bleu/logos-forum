@@ -11,11 +11,11 @@
 #include "delivery_module_transport.h"
 #include "forum_message.h"
 #include "logos_ui_plugin_context.h"
-#include "rep_example_forum_source.h"
+#include "rep_logos_forum_source.h"
 #include "storage_module_blob_store.h"
 
 /**
- * @brief UI backend for Example Forum (universal authoring model).
+ * @brief UI backend for Logos Forum (universal authoring model).
  *
  * Posts live in a local-first CRDT store: `cloud_data_core::CloudDataEngine`
  * (vendored under lib/, from cloud-data-module) owns an embedded SQLite
@@ -24,10 +24,11 @@
  * (`DeliveryModuleTransport`, `StorageModuleBlobStore`) and translates between
  * its documents and the view's signals:
  *
- *   - `createTopic` / `replyToTopic` sign the post, then `put()` it into the
- *     `kTopicsCollection` / `kRepliesCollection` collection. The write lands
- *     locally first and broadcasts second, so a post survives a restart even
- *     if it never reaches the network.
+ *   - `createTopic` / `replyToTopic` sign the post (unless posted
+ *     `anonymous`), then `put()` it into the `kTopicsCollection` /
+ *     `kRepliesCollection` collection. The write lands locally first and
+ *     broadcasts second, so a post survives a restart even if it never
+ *     reaches the network.
  *   - every materialized change — a local `put`, a merged remote op, or a row
  *     replayed from disk at startup — arrives on one path
  *     (`handleDocumentChanged`) and fans out to the `topicReceived` /
@@ -45,7 +46,7 @@
  * are generated around it.
  *
  * It derives:
- *   - `ExampleForumSimpleSource` — generated from example_forum.rep; implement
+ *   - `LogosForumSimpleSource` — generated from logos_forum.rep; implement
  *     its slots and feed its PROPs (e.g. `setStatus(...)`), which auto-sync to
  *     every QML replica.
  *   - `LogosUiPluginContext` — gives `onContextReady()` plus `modules()`, the
@@ -62,16 +63,20 @@
  * The C++ backend runs in its own isolated `ui-host` process; lifecycle hooks
  * and delivery events log to `std::cerr`, visible in the host's stderr stream.
  */
-class ExampleForumBackend : public ExampleForumSimpleSource,
+class LogosForumBackend : public LogosForumSimpleSource,
                             public LogosUiPluginContext {
 public:
-  ExampleForumBackend();
-  ~ExampleForumBackend() override;
+  LogosForumBackend();
+  ~LogosForumBackend() override;
 
   // .rep SLOTs — broadcast a new forum topic / a reply on the shared topic.
-  // Each returns an empty string on success, or an error description.
-  QString createTopic(QString title, QString body) override;
-  QString replyToTopic(QString topicId, QString body) override;
+  // `alias` is an optional display label independent of the signing identity;
+  // `anonymous` posts with no signer at all (empty author/sig). Each returns
+  // an empty string on success, or an error description.
+  QString createTopic(QString title, QString body, QString alias,
+                       bool anonymous) override;
+  QString replyToTopic(QString topicId, QString body, QString alias,
+                        bool anonymous) override;
 
   // Locally restore a placeholder topic from its (hash-verified) title. See the
   // .rep contract. Returns "" on success, or an error description.
@@ -193,8 +198,10 @@ private:
   // put() it into its collection. Returns "" on success, or an error string;
   // fails if no account is ready yet (see loadAccounts()). No local echo is
   // needed any more — put() reports the write back through
-  // handleDocumentChanged() before it returns.
-  QString publish(ForumMessage msg);
+  // handleDocumentChanged() before it returns. If `anonymous` is true, no
+  // signing happens at all: author/sig are left empty and readiness doesn't
+  // depend on an account existing.
+  QString publish(ForumMessage msg, bool anonymous);
 
   // Build the adapters and the engine, open the local store, and replay what
   // it already holds. Returns false if the store could not be opened, in which
@@ -218,7 +225,7 @@ private:
 
   // LIP-23 content-topic app segment, and the two collections every post
   // belongs to. The engine derives the actual topics from these
-  // (`/example-forum/1/<collection>/proto`, unbucketed — see kBucketBytes),
+  // (`/logos-forum/1/<collection>/proto`, unbucketed — see kBucketBytes),
   // so every instance of the app shares one forum.
   static const char kAppName[];
   static const char kTopicsCollection[];

@@ -1,4 +1,4 @@
-#include "example_forum_backend.h"
+#include "logos_forum_backend.h"
 
 #include <algorithm>
 #include <iostream>
@@ -42,15 +42,15 @@
 
 // Injected by CMake from metadata.json#version. Guard so the file still compiles
 // (as an "unknown" version) if the definition is ever missing.
-#ifndef EXAMPLE_FORUM_VERSION
-#define EXAMPLE_FORUM_VERSION "unknown"
+#ifndef LOGOS_FORUM_VERSION
+#define LOGOS_FORUM_VERSION "unknown"
 #endif
 
 namespace {
 // One consistently-tagged line per lifecycle hook / delivery event so the
 // backend's activity is easy to spot (and grep) in the host's stderr stream.
 void logEvent(const std::string &what) {
-  std::cerr << "[example_forum backend] " << what << std::endl;
+  std::cerr << "[logos_forum backend] " << what << std::endl;
 }
 
 // A fresh, collision-free message id (also the topic id, for topics).
@@ -110,22 +110,22 @@ bool writeTextFile(const QString &path, const QString &contents) {
 // (https://lip.logos.co/messaging/informational/23/topics.html) and the two
 // collections posts live in. The engine derives one topic per collection from
 // these (kBucketBytes == 0), so every instance of this app shares one forum.
-const char ExampleForumBackend::kAppName[] = "example-forum";
-const char ExampleForumBackend::kTopicsCollection[] = "topics";
-const char ExampleForumBackend::kRepliesCollection[] = "replies";
+const char LogosForumBackend::kAppName[] = "logos-forum";
+const char LogosForumBackend::kTopicsCollection[] = "topics";
+const char LogosForumBackend::kRepliesCollection[] = "replies";
 
-ExampleForumBackend::ExampleForumBackend() {
+LogosForumBackend::LogosForumBackend() {
   // Runs in the ui-host process before the context is wired.
   logEvent("ctor — backend constructed (context not yet wired)");
-  // EXAMPLE_FORUM_VERSION is injected by CMake from metadata.json#version.
-  setAppVersion(QStringLiteral(EXAMPLE_FORUM_VERSION));
+  // LOGOS_FORUM_VERSION is injected by CMake from metadata.json#version.
+  setAppVersion(QStringLiteral(LOGOS_FORUM_VERSION));
 }
 
-ExampleForumBackend::~ExampleForumBackend() {
+LogosForumBackend::~LogosForumBackend() {
   logEvent("dtor — backend destroyed");
 }
 
-void ExampleForumBackend::onContextReady() {
+void LogosForumBackend::onContextReady() {
   logEvent("onContextReady — context wired, scheduling node bootstrap");
   // Both collection topics, for display. Derived rather than written out, so
   // the line on screen can't drift from what the engine actually joins.
@@ -141,7 +141,7 @@ void ExampleForumBackend::onContextReady() {
   QTimer::singleShot(0, [this]() { bootstrap(); });
 }
 
-void ExampleForumBackend::bootstrap() {
+void LogosForumBackend::bootstrap() {
   // --- Subscribe to delivery_module events before starting the node ---------
 
   // Node health. connectionStateChanged (Connected / PartiallyConnected /
@@ -352,7 +352,7 @@ void ExampleForumBackend::bootstrap() {
   logEvent("start dispatched — waiting for nodeStarted");
 }
 
-void ExampleForumBackend::subscribeToForum() {
+void LogosForumBackend::subscribeToForum() {
   if (m_subscribed)
     return; // the pre-start attempt and nodeStarted can both land
 
@@ -387,7 +387,7 @@ void ExampleForumBackend::subscribeToForum() {
   logEvent("subscribed — forum on the topics + replies collections");
 }
 
-void ExampleForumBackend::refreshStatus() {
+void LogosForumBackend::refreshStatus() {
   if (!m_subscribed)
     return; // bootstrap's own progress messages own the status until then
 
@@ -403,7 +403,7 @@ void ExampleForumBackend::refreshStatus() {
   setStatus(m_connectionState);
 }
 
-void ExampleForumBackend::settleSend(const QString &requestId,
+void LogosForumBackend::settleSend(const QString &requestId,
                                      const QString &state,
                                      const QString &detail) {
   if (requestId.isEmpty())
@@ -425,7 +425,7 @@ void ExampleForumBackend::settleSend(const QString &requestId,
   emit messageStateChanged(messageId, state, detail);
 }
 
-QString ExampleForumBackend::identityDir() const {
+QString LogosForumBackend::identityDir() const {
   // Basecamp's --user-dir gives an instance its own data tree (plugins,
   // modules, module_data, logs) and exports it to every child process — this
   // backend's ui-host included — as LOGOS_USER_DIR. keystore_signer keeps its
@@ -435,7 +435,7 @@ QString ExampleForumBackend::identityDir() const {
   // every sign() then fails. Sit next to the keystore we're bound to.
   const QString userDir = qEnvironmentVariable("LOGOS_USER_DIR");
   if (!userDir.isEmpty())
-    return userDir + QStringLiteral("/module_data/example_forum/identity");
+    return userDir + QStringLiteral("/module_data/logos_forum/identity");
 
   // Default launch (no --user-dir): AppDataLocation is keyed off the *host*
   // process's org/app name (the ui-host, not this plugin), so namespace under
@@ -444,10 +444,10 @@ QString ExampleForumBackend::identityDir() const {
   // loadAccounts() reconciles against the keystore, so a mismatch costs the
   // account labels rather than every publish().
   return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) +
-         QStringLiteral("/example_forum/identity");
+         QStringLiteral("/logos_forum/identity");
 }
 
-bool ExampleForumBackend::ensureCredential() {
+bool LogosForumBackend::ensureCredential() {
   const QString dir = identityDir();
   QDir().mkpath(dir);
   const QString credentialFile =
@@ -481,7 +481,7 @@ bool ExampleForumBackend::ensureCredential() {
   return true;
 }
 
-void ExampleForumBackend::loadAccounts() {
+void LogosForumBackend::loadAccounts() {
   if (!ensureCredential())
     return; // no credential, no accounts — publish() reports "Identity not ready"
 
@@ -596,7 +596,7 @@ void ExampleForumBackend::loadAccounts() {
            " account(s), signing as " + m_keyId.toStdString());
 }
 
-QString ExampleForumBackend::mintAccount(const QString &label,
+QString LogosForumBackend::mintAccount(const QString &label,
                                          QString *outKeyId) {
   logos::CallError err;
   const QString keyId =
@@ -625,7 +625,7 @@ QString ExampleForumBackend::mintAccount(const QString &label,
   return QString();
 }
 
-bool ExampleForumBackend::saveAccounts() {
+bool LogosForumBackend::saveAccounts() {
   QJsonArray stored;
   for (const Account &acct : m_accounts) {
     QJsonObject entry;
@@ -650,7 +650,7 @@ bool ExampleForumBackend::saveAccounts() {
   return true;
 }
 
-void ExampleForumBackend::publishAccountState() {
+void LogosForumBackend::publishAccountState() {
   // m_keyId must always name a held account, or be empty when there are none.
   // Every mutation lands here, so this is the one place that re-establishes
   // that invariant — including after a delete removed the selected account.
@@ -675,7 +675,7 @@ void ExampleForumBackend::publishAccountState() {
   setMyAddress(m_keyId);
 }
 
-int ExampleForumBackend::indexOfAccount(const QString &keyId) const {
+int LogosForumBackend::indexOfAccount(const QString &keyId) const {
   if (keyId.isEmpty())
     return -1;
   for (int i = 0; i < m_accounts.size(); ++i)
@@ -684,7 +684,7 @@ int ExampleForumBackend::indexOfAccount(const QString &keyId) const {
   return -1;
 }
 
-QString ExampleForumBackend::defaultAccountLabel() const {
+QString LogosForumBackend::defaultAccountLabel() const {
   // Count up from the current size, skipping names already in use so deleting
   // "Account 2" of three doesn't hand the next account a name that's still on
   // screen. At most m_accounts.size() names are taken, so this terminates.
@@ -702,7 +702,7 @@ QString ExampleForumBackend::defaultAccountLabel() const {
   }
 }
 
-QString ExampleForumBackend::createAccount(QString label) {
+QString LogosForumBackend::createAccount(QString label) {
   if (m_credential.isEmpty())
     return QStringLiteral("Accounts aren't ready yet");
 
@@ -723,7 +723,7 @@ QString ExampleForumBackend::createAccount(QString label) {
   return QString(); // empty == success
 }
 
-QString ExampleForumBackend::selectAccount(QString keyId) {
+QString LogosForumBackend::selectAccount(QString keyId) {
   if (indexOfAccount(keyId) < 0)
     return QStringLiteral("No such account");
   if (keyId == m_keyId)
@@ -736,7 +736,7 @@ QString ExampleForumBackend::selectAccount(QString keyId) {
   return QString();
 }
 
-QString ExampleForumBackend::renameAccount(QString keyId, QString label) {
+QString LogosForumBackend::renameAccount(QString keyId, QString label) {
   const int index = indexOfAccount(keyId);
   if (index < 0)
     return QStringLiteral("No such account");
@@ -752,7 +752,7 @@ QString ExampleForumBackend::renameAccount(QString keyId, QString label) {
   return QString();
 }
 
-QString ExampleForumBackend::deleteAccount(QString keyId) {
+QString LogosForumBackend::deleteAccount(QString keyId) {
   const int index = indexOfAccount(keyId);
   if (index < 0)
     return QStringLiteral("No such account");
@@ -783,7 +783,8 @@ QString ExampleForumBackend::deleteAccount(QString keyId) {
   return QString();
 }
 
-QString ExampleForumBackend::createTopic(QString title, QString body) {
+QString LogosForumBackend::createTopic(QString title, QString body,
+                                        QString alias, bool anonymous) {
   if (title.isEmpty())
     return QStringLiteral("A topic needs a title");
 
@@ -792,10 +793,11 @@ QString ExampleForumBackend::createTopic(QString title, QString body) {
   msg.id = topicIdFor(title); // content-addressed: derived from the title
   msg.title = title;
   msg.body = body;
-  return publish(msg);
+  msg.alias = alias.trimmed();
+  return publish(msg, anonymous);
 }
 
-QString ExampleForumBackend::reconstructTopic(QString topicId, QString title) {
+QString LogosForumBackend::reconstructTopic(QString topicId, QString title) {
   // Local recovery for a topic we only know through its replies (a backfilled
   // placeholder in the view). The topic id is a hash of the title, so a title
   // shared out-of-band and pasted here is provably the right one iff its hash
@@ -807,13 +809,14 @@ QString ExampleForumBackend::reconstructTopic(QString topicId, QString title) {
   if (topicIdFor(title) != topicId)
     return QStringLiteral("That title doesn't match this topic");
 
-  // No author: this is a local-only reconstruction from a title, not a
+  // No author/alias: this is a local-only reconstruction from a title, not a
   // signed message that arrived over the network.
-  emit topicReceived(topicId, title, QString(), QString(), nowNs());
+  emit topicReceived(topicId, title, QString(), QString(), QString(), nowNs());
   return QString(); // empty == success
 }
 
-QString ExampleForumBackend::replyToTopic(QString topicId, QString body) {
+QString LogosForumBackend::replyToTopic(QString topicId, QString body,
+                                         QString alias, bool anonymous) {
   if (topicId.isEmpty())
     return QStringLiteral("No topic selected");
   if (body.isEmpty())
@@ -824,54 +827,65 @@ QString ExampleForumBackend::replyToTopic(QString topicId, QString body) {
   msg.id = newId();
   msg.topicId = topicId;
   msg.body = body;
-  return publish(msg);
+  msg.alias = alias.trimmed();
+  return publish(msg, anonymous);
 }
 
-QString ExampleForumBackend::publish(ForumMessage msg) {
+QString LogosForumBackend::publish(ForumMessage msg, bool anonymous) {
   // Unconditional entry log — the two early-return guards below fail closed
   // and silently (no send, no local echo, so nothing reaches the topics/reply
   // list), so this is what distinguishes "never got here" from "got here and
   // one of the guards tripped" when diagnosing a post that doesn't appear.
   logEvent("publish(" + msg.type.toStdString() + " id=" + msg.id.toStdString() +
            "): contextReady=" + std::to_string(isContextReady()) +
-           " nodeReady=" + std::to_string(nodeReady()) +
+           " nodeReady=" + std::to_string(nodeReady()) + " anonymous=" +
+           std::to_string(anonymous) +
            " myKeyId=" + (m_keyId.isEmpty() ? "<empty>" : m_keyId.toStdString()));
 
   if (!isContextReady() || !m_engine)
     return QStringLiteral("Store not ready");
-  if (m_keyId.isEmpty())
-    return QStringLiteral("Identity not ready");
 
-  // Sign the canonical payload (Keccak-256, matching go-wallet-sdk's
-  // go-ethereum-derived signing convention) before storing — author/sig must
-  // be set on msg itself so they land in the document the engine syncs.
-  msg.author = m_keyId;
-  const QByteArray signingBytes = forumMessageSigningBytes(msg);
-  const QByteArray hash = QCryptographicHash::hash(signingBytes,
-                                                    QCryptographicHash::Keccak_256);
+  if (anonymous) {
+    // No signer at all: author/sig stay empty. Only `alias` (if the caller
+    // set one) identifies the post to readers — and it is not bound to
+    // anything cryptographic, unlike the signed path below.
+    msg.author.clear();
+    msg.sig.clear();
+  } else {
+    if (m_keyId.isEmpty())
+      return QStringLiteral("Identity not ready");
 
-  // Sign with keystore-signer-module. Unlike accounts_module, keystore-signer
-  // provides per-caller isolation via the secret credential, so no re-init
-  // workaround is needed. The sign() call returns raw signature bytes.
-  logos::CallError err;
-  const QByteArray sigBytes =
-      modules().keystore_signer.sign(m_credential, m_keyId, hash, &err);
-  if (sigBytes.isEmpty()) {
-    // keystore_signer reports failure by returning empty bytes, not an error
-    // (its .lidl has no result envelope), so err.message is normally empty
-    // here. Substitute a real description: an empty return would otherwise
-    // reach the view as "" — which the view reads as success — silently
-    // dropping the post instead of showing why it failed.
-    const std::string detail =
-        err.message.empty()
-            ? "keystore_signer returned no signature for key " + m_keyId.toStdString() +
-                  " (is this identity still in its keystore?)"
-            : err.message;
-    logEvent("sign failed: " + detail);
-    return QString::fromStdString("sign failed: " + detail);
+    // Sign the canonical payload (Keccak-256, matching go-wallet-sdk's
+    // go-ethereum-derived signing convention) before storing — author/sig must
+    // be set on msg itself so they land in the document the engine syncs.
+    msg.author = m_keyId;
+    const QByteArray signingBytes = forumMessageSigningBytes(msg);
+    const QByteArray hash = QCryptographicHash::hash(signingBytes,
+                                                      QCryptographicHash::Keccak_256);
+
+    // Sign with keystore-signer-module. Unlike accounts_module, keystore-signer
+    // provides per-caller isolation via the secret credential, so no re-init
+    // workaround is needed. The sign() call returns raw signature bytes.
+    logos::CallError err;
+    const QByteArray sigBytes =
+        modules().keystore_signer.sign(m_credential, m_keyId, hash, &err);
+    if (sigBytes.isEmpty()) {
+      // keystore_signer reports failure by returning empty bytes, not an error
+      // (its .lidl has no result envelope), so err.message is normally empty
+      // here. Substitute a real description: an empty return would otherwise
+      // reach the view as "" — which the view reads as success — silently
+      // dropping the post instead of showing why it failed.
+      const std::string detail =
+          err.message.empty()
+              ? "keystore_signer returned no signature for key " + m_keyId.toStdString() +
+                    " (is this identity still in its keystore?)"
+              : err.message;
+      logEvent("sign failed: " + detail);
+      return QString::fromStdString("sign failed: " + detail);
+    }
+    // Convert signature bytes to hex string for JSON wire format.
+    msg.sig = QStringLiteral("0x") + QString::fromLatin1(sigBytes.toHex());
   }
-  // Convert signature bytes to hex string for JSON wire format.
-  msg.sig = QStringLiteral("0x") + QString::fromLatin1(sigBytes.toHex());
 
   // The document the engine stores and syncs. `ts` is a *string* deliberately:
   // it is nanoseconds since the epoch (~1.7e18), which a JSON number would
@@ -882,6 +896,7 @@ QString ExampleForumBackend::publish(ForumMessage msg) {
       {"body", msg.body},
       {"author", msg.author},
       {"sig", msg.sig},
+      {"alias", msg.alias},
       {"ts", QString::number(nowNs())},
   };
   if (isTopic)
@@ -911,7 +926,7 @@ QString ExampleForumBackend::publish(ForumMessage msg) {
   return QString(); // empty == success
 }
 
-bool ExampleForumBackend::openEngine() {
+bool LogosForumBackend::openEngine() {
   // Sit beside the identity in the same per-instance data tree (see
   // identityDir()'s doc comment), so the store follows the keystore whose keys
   // signed its posts rather than drifting into another Basecamp instance's.
@@ -981,7 +996,7 @@ bool ExampleForumBackend::openEngine() {
   return true;
 }
 
-QString ExampleForumBackend::loadBacklog() {
+QString LogosForumBackend::loadBacklog() {
   if (!m_engine)
     return QStringLiteral("[]");
 
@@ -1027,6 +1042,7 @@ QString ExampleForumBackend::loadBacklog() {
           {"id", obj.value(QStringLiteral("docId")).toString()},
           {"body", obj.value(QStringLiteral("body")).toString()},
           {"author", obj.value(QStringLiteral("author")).toString()},
+          {"alias", obj.value(QStringLiteral("alias")).toString()},
           {"ts", QString::number(ts)},
       };
       if (isTopics) {
@@ -1049,7 +1065,7 @@ QString ExampleForumBackend::loadBacklog() {
       QJsonDocument(backlog).toJson(QJsonDocument::Compact));
 }
 
-void ExampleForumBackend::handleDocumentChanged(const std::string &collectionId,
+void LogosForumBackend::handleDocumentChanged(const std::string &collectionId,
                                                  const std::string &docId,
                                                  const std::string &json) {
   const QJsonDocument parsed =
@@ -1071,6 +1087,7 @@ void ExampleForumBackend::handleDocumentChanged(const std::string &collectionId,
   // the store and out to other peers unchanged.
   msg.author = obj.value(QStringLiteral("author")).toString();
   msg.sig = obj.value(QStringLiteral("sig")).toString();
+  msg.alias = obj.value(QStringLiteral("alias")).toString();
   const qint64 ts = obj.value(QStringLiteral("ts")).toString().toLongLong();
 
   if (collectionId == kTopicsCollection) {
@@ -1090,7 +1107,7 @@ void ExampleForumBackend::handleDocumentChanged(const std::string &collectionId,
   emitForumMessage(msg, ts != 0 ? ts : nowNs());
 }
 
-void ExampleForumBackend::notePublished(const std::string &requestId,
+void LogosForumBackend::notePublished(const std::string &requestId,
                                          const std::vector<uint8_t> &payload) {
   if (requestId.empty())
     return;
@@ -1108,10 +1125,10 @@ void ExampleForumBackend::notePublished(const std::string &requestId,
                         QString::fromStdString(op.docId));
 }
 
-void ExampleForumBackend::emitForumMessage(const ForumMessage &msg,
+void LogosForumBackend::emitForumMessage(const ForumMessage &msg,
                                            qint64 timestamp) {
   if (msg.type == QLatin1String("topic"))
-    emit topicReceived(msg.id, msg.title, msg.body, msg.author, timestamp);
+    emit topicReceived(msg.id, msg.title, msg.body, msg.author, msg.alias, timestamp);
   else if (msg.type == QLatin1String("reply"))
-    emit replyReceived(msg.id, msg.topicId, msg.body, msg.author, timestamp);
+    emit replyReceived(msg.id, msg.topicId, msg.body, msg.author, msg.alias, timestamp);
 }
