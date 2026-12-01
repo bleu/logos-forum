@@ -186,7 +186,7 @@ yet (the fork had none either). CI is configured and green (GitHub Actions,
 
 - RFP: <https://github.com/logos-co/lambda-prize/blob/master/prizes/LP-0026.md>
 - Reference example: <https://github.com/jzaki/forum-sample-app>
-- Demo video: TBD
+- Demo video: TBD — script drafted at [`DEMO_SCRIPT.md`](DEMO_SCRIPT.md)
 
 ## Terms & Conditions
 

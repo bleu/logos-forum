@@ -20,6 +20,28 @@ submission status. Work is tracked as GitHub issues, not a local TODO file.
 - The UI is HTML/JS/CSS in a QtWebView (`src/qml/WebResources.js`,
   `src/qml/Main.qml`), not native QML widgets — see README's Architecture
   section before touching either file.
+- `docker/nix-shell.sh` persists `/nix` in a named Docker volume
+  (`logos-forum-nix-store`) across invocations, not the `--rm`'d container.
+  Without that it re-fetches the entire Qt binary cache and re-clones any
+  non-Nix-cached git dependency (e.g. nwaku's own native deps) from scratch
+  every single run. If build caching seems to have reset, check this volume
+  still exists (`docker volume ls`) before assuming something else broke.
+- **`nix run` is not a quick smoke test.** It builds a standalone two-instance
+  dev harness that compiles `delivery_module`'s entire nwaku/Nim networking
+  stack from source (no public binary cache for it) — this did not finish in
+  ~47 minutes even with a warm `/nix` volume. `nix build .#lgx` (the
+  Basecamp-packaging target) is much lighter and does *not* need this — it
+  just repackages the already-built module artifact.
+- **To test the web UI's own logic without a live backend**: extract the HTML
+  from `src/qml/WebResources.js` (strip the `.pragma library` / `var html =`
+  wrapper and un-escape `` \` ``/`\$`/`\\`), serve it with a plain HTTP server,
+  and drive it in a real browser. Simulate the backend by calling
+  `window.__onBackendEvent({type: "props"|"topicReceived"|..., ...})` directly
+  in the page's console/JS — this is the exact shape `Main.qml` sends, so it
+  exercises the real rendering/dispatch logic without needing the native
+  build. Read dispatched actions back with `window.__drainOutbox()`. This
+  caught a real bug (the Delete-account button) that `nix build` alone
+  wouldn't have.
 
 # Idea to Logos App (NOT web frameworks)
 
@@ -47,4 +69,9 @@ Reusable procedures live in `skills/`. Read the relevant one before the matching
 - [surface-metadata-in-ui](skills/surface-metadata-in-ui/SKILL.md) — display a metadata.json value (e.g. version) in the QML UI via CMake → compile-def → backend PROP → QML binding.
 
 ## IDE clangd errors
-- [Verify module builds](verify-module-builds.md) — ./ build with `nix build`; IDE clangd errors there are false positives
+Verify a module actually builds with `nix build` (via `./docker/nix-shell.sh`
+in this repo, not plain `nix build` — see above). IDE/clangd errors on
+generated headers before that build has run are false positives; see
+[helper-mds/module-actions.md](helper-mds/module-actions.md)'s "Generating a
+module's in-between (generated) files" section. (This replaces a dead link to
+a `verify-module-builds.md` that doesn't exist upstream either.)
