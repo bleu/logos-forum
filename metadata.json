@@ -5,7 +5,7 @@
   "type": "ui_qml",
   "interface": "universal",
   "category": "social",
-  "description": "Logos Forum App. Post signed, aliased, or fully anonymous topics/replies over the Logos network; topics and replies persist locally and are restored on restart.",
+  "description": "Logos Forum App. Post signed, aliased, or fully anonymous topics/replies over the Logos network. Topics and replies persist locally and are restored on restart.",
   "main": "logos_forum_plugin",
   "icon": null,
   "view": "qml/Main.qml",
