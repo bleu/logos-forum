@@ -6,8 +6,14 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 IMAGE_TAG="logos-forum-nix:latest"
+# Named volume (not the --rm'd container layer) so the Nix store persists
+# across invocations -- without this, every run re-fetches everything from
+# cache.nixos.org and re-clones any non-Nix-cached git dependencies (e.g.
+# nwaku's own native deps pulled in by `nix run`) from scratch.
+STORE_VOLUME="logos-forum-nix-store"
 
 docker build -q -f docker/Dockerfile.nix -t "$IMAGE_TAG" docker >/dev/null
+docker volume create "$STORE_VOLUME" >/dev/null
 
 TTY_FLAG=""
 if [ -t 0 ] && [ -t 1 ]; then
@@ -16,6 +22,7 @@ fi
 
 docker run --rm $TTY_FLAG \
   -v "$(pwd):/work" \
+  -v "$STORE_VOLUME:/nix" \
   -w /work \
   "$IMAGE_TAG" \
   "${@:-bash}"
