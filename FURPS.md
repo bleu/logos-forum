@@ -88,7 +88,7 @@ app, mixing unrelated traffic. Changed to `"logos-forum"`
       works in isolation (Docker container); loading the built artifact in an
       actual Basecamp install is not yet verified.
 - [ ] Served pre-built in a Logos module catalog — not yet done.
-- [ ] CI green on default branch — no CI configured yet.
+- [x] CI green on default branch — [nix build on push/PR](https://github.com/lgahdl/logos-forum/actions), passing.
 - [ ] Narrated video demo — not yet recorded.
 
 ## FURPS Self-Assessment
