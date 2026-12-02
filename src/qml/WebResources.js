@@ -215,6 +215,7 @@ var html = `<!DOCTYPE html>
   </div>
 
   <div class="error-banner hidden" id="errorBanner"></div>
+  <div id="debugLine" style="font-size:11px;color:#888;margin-top:4px;">debug: script loaded, 0 backend events received</div>
 </header>
 
 <main>
@@ -292,6 +293,24 @@ var html = `<!DOCTYPE html>
 <script>
 (function () {
   "use strict";
+
+  // Temporary diagnostic (see AGENTS.md / issue tracker): records whether
+  // the page's own script runs at all, and whether backend events are
+  // actually reaching window.__onBackendEvent, directly on-screen -- added
+  // because an earlier native-run bug (events apparently not updating the
+  // UI) couldn't be reproduced in a standalone browser, so logs alone
+  // weren't enough to tell "page script never ran" from "ran fine but
+  // events never arrived" from "arrived but a handler threw".
+  var __debugEventCount = 0;
+  function __setDebugLine(text) {
+    var el = document.getElementById("debugLine");
+    if (el) el.textContent = "debug: " + text;
+  }
+  window.onerror = function (message, source, lineno, colno, error) {
+    __setDebugLine("UNCAUGHT ERROR: " + message + " (" + source + ":" + lineno + ":" + colno + ")");
+    return false;
+  };
+  __setDebugLine("script running, 0 backend events received");
 
   // ── Outbound bridge (page -> QML) ────────────────────────────────────────
   window.__outbox = [];
@@ -774,6 +793,8 @@ var html = `<!DOCTYPE html>
 
   // ── Inbound bridge (QML -> page) ────────────────────────────────────────
   window.__onBackendEvent = function (evt) {
+    __debugEventCount += 1;
+    __setDebugLine(__debugEventCount + " backend event(s) received, last: " + evt.type);
     switch (evt.type) {
     case "props":
       state.status = evt.status; state.nodeReady = evt.nodeReady; state.topic = evt.topic;
