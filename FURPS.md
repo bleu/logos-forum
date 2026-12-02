@@ -4,7 +4,7 @@
 
 > **Draft — in progress.** This is maintained alongside development, not written
 > after the fact. Checkboxes and claims reflect what has actually been verified
-> at each point; see the [issue tracker](https://github.com/lgahdl/logos-forum/issues)
+> at each point; see the [issue tracker](https://github.com/bleu/logos-forum/issues)
 > for current status.
 
 ## Summary
@@ -20,7 +20,7 @@ user's request beyond what the RFP requires.
 
 ## Repository
 
-- **Repo:** <https://github.com/lgahdl/logos-forum>
+- **Repo:** <https://github.com/bleu/logos-forum>
 
 ## Approach
 
@@ -35,16 +35,25 @@ whole budget re-deriving decisions the example had already made and documented.
 
 Two deliberate departures from the fork:
 
-1. **UI: HTML/JS/CSS in a QtWebView, not native QML.** The sample's UI is a
-   hand-built QML master-detail view. We instead host a single self-contained
-   HTML page in a `QtWebView` (`src/qml/WebResources.js`), with the QML layer
-   reduced to a pure bridge (forward backend PROPs/SIGNALs to the page; drain
-   an action queue from the page back into backend SLOT calls — QtWebView has
-   no `QWebChannel`, so this mirrors `logos-co/logos-webview-app`'s drain-pump
-   pattern). Rejected alternative: keep the native QML UI — it works, but
-   iterating on layout/interaction polish in QML is slower, and the RFP
-   explicitly scores on "feel/polish" and coherent navigation, which is a
-   better fit for ordinary web UI tooling.
+1. **UI: native QML, after a WebView/HTML/JS detour that didn't hold up.**
+   The sample's UI is a hand-built native QML master-detail view. An earlier
+   iteration of this module instead hosted a single self-contained HTML/JS/CSS
+   page inside a `QtWebView`, reasoning that ordinary web UI tooling would
+   iterate faster than QML on layout/interaction polish. That approach was
+   abandoned (see issue
+   [#3](https://github.com/bleu/logos-forum/issues/3)) after extensive native
+   testing showed the page's own JavaScript could not be made to execute
+   reliably inside WKWebView on macOS: `WebView.loadHtml()`'s inline
+   `<script>` silently never ran (markup/CSS rendered fine; the script simply
+   never started), loading the page as a real `file://` document was blocked
+   entirely by WKWebView's local-resource-access restrictions, and injecting
+   the equivalent source at runtime via `runJavaScript()`/`new Function()`
+   intermittently failed to parse for reasons that never reproduced in
+   Node/V8 testing of the identical text. None of these are fixable from
+   application code — they're platform/binding-level WebView behavior. The UI
+   was rewritten directly in native QML, binding straight to the backend
+   replica's PROPs/SIGNALs/SLOTs with no bridge layer at all, which removes
+   this entire class of bug by construction.
 2. **Identity: alias and anonymous posting modes, on top of the fork's accounts.**
    The fork already covers "unique id" (a signed account) and manual identity
    rotation (switch/delete accounts). It had no way to post without a signing
@@ -115,14 +124,27 @@ oversight — documented as such in the code.
   than oversold; the same limitation basically every "remove from a group
   chat" feature has.
 
-**Verified (browser-driven UI test):** create-private-topic dispatch payload
-(member key list parsed correctly from one-per-line input), locked vs.
-unlocked topic rendering (locked shows no composer/no Invite button, no
-title/body — just an access-denied message), the Invite modal, and the
-share-my-key modal. **Not yet verified:** a real end-to-end encrypt/decrypt
-round trip against a live backend (the browser test only exercises the UI
-layer, same caveat as the rest of this document's UI-only verifications) —
-next step is a native two-account test.
+**Verified live, against the real native backend and local store** (not a UI
+mock): created a private topic inviting one other account's encryption key,
+then inspected the raw stored document directly in the local
+`cloud_data.sqlite3` (`documents` table, `collection='topics'`) rather than
+trusting the UI. Confirmed: `"private":true`, `title` and `body` are base64
+ciphertext (not the plaintext typed when creating the topic), and `wraps` is
+a 2-entry array of sealed symmetric-key blobs (one per invited member plus
+the creator). A same-forum public topic in the same table, for contrast,
+stores its `title`/`body` as plain readable text — confirming the encryption
+is real and selective, not just a UI-layer hide. Also verified: locked vs.
+unlocked topic rendering in the native UI, the Invite modal, the share-my-key
+modal, and that switching to a different (non-invited) account on the *same*
+install still shows the topic as unlocked — expected per the design, since
+"locked" is tracked per-install (any account this install has ever minted
+that holds a wrap unlocks it for the whole install), not per currently-
+selected account. **Not yet verified:** a real cross-*install* round trip
+(a second, genuinely separate install that was never invited staying locked
+out, and an invited one unlocking after receiving the document over the
+network) — blocked on two environment issues unrelated to the cryptography
+itself, see README's "What's missing" and issue
+[#8](https://github.com/bleu/logos-forum/issues/8).
 
 ## Success Criteria Checklist
 
@@ -168,15 +190,14 @@ next step is a native two-account test.
 - [~] Basecamp GUI loadable with local build instructions — `nix build .#lgx`
       produces a correctly-structured portable module artifact (verified by
       extracting it: `manifest.json` with the right name/dependencies/hashes,
-      a `linux-arm64-dev` variant containing `logos_forum_plugin.so` +
-      `qml/Main.qml` + `qml/WebResources.js`, no vendored dependency
-      binaries — Basecamp supplies `delivery_module`/`storage_module`/
-      `keystore_signer` separately). What's unverified is actually loading
-      this artifact into a real Basecamp install, which this environment
-      doesn't have (building Basecamp itself is a comparably heavy
-      from-source compile to the nwaku issue above).
+      a platform variant containing `logos_forum_plugin.so` + `qml/Main.qml`
+      (native QML, no vendored dependency binaries — Basecamp supplies
+      `delivery_module`/`storage_module`/`keystore_signer` separately). What's
+      unverified is actually loading this artifact into a real Basecamp
+      install, which this environment doesn't have (building Basecamp itself
+      is a comparably heavy from-source compile to the nwaku issue above).
 - [ ] Served pre-built in a Logos module catalog — not yet done.
-- [x] CI green on default branch — [nix build on push/PR](https://github.com/lgahdl/logos-forum/actions), passing.
+- [x] CI green on default branch — [nix build on push/PR](https://github.com/bleu/logos-forum/actions), passing.
 - [ ] Narrated video demo — not yet recorded.
 
 ## FURPS Self-Assessment
@@ -185,36 +206,38 @@ next step is a native two-account test.
 
 Topics and replies, three posting modes (signed/alias/anonymous) selectable
 per post, multi-account identity management, local persistence with backlog
-restore on restart, and placeholder-topic recovery for out-of-order replies.
-Not implemented: images/attachments (RFP marks this V2/optional), private
-(encrypted-for-a-group) posts, multiple distinct forums (everything is one
-shared forum, matching the RFP's base scope).
+restore on restart, and private group-encrypted topics (beyond RFP base
+scope — see Private Topics above). Not implemented: images/attachments (RFP
+marks this V2/optional), multiple distinct forums (everything is one shared
+forum, matching the RFP's base scope), and a UI hook for the backend's
+orphaned-reply recovery slot (`reconstructTopic` — present and working, just
+not wired into the current native UI yet).
 
 ### Usability
 
-Single-pane topic list + thread view, inline composer, visible delivery state
-per post (pending/propagated/sent/failed) so a post into an empty network
-doesn't look identical to a healthy send. Identity rotation is manual by
+Reddit-inspired single-pane topic feed + thread view, inline composer,
+account/identity controls in the header. Identity rotation is manual by
 design: automatic rotation would make a user's own post history
 harder for *them* to recognize as theirs, trading a marginal privacy gain for
 a confusing experience — the RFP asks that this tradeoff be *considered*, not
 that automatic rotation be built.
 
-**UI logic verified directly**, independent of the native build/runtime
-limitations above: extracted the embedded HTML from `WebResources.js`, served
-it standalone, and drove it in a real Chromium browser via
-`window.__onBackendEvent(...)` calls simulating backend PROPs/signals (the
-exact shape the QML bridge sends). Confirmed working: topic/reply creation
-with correct dispatch payloads for all three posting modes, signed/alias/
-anonymous author-label rendering, placeholder-topic backfill for an orphaned
-reply and its restore flow, account create/rename modals, account selection,
-and the error banner. Found and fixed one real bug this way: the Delete
-account button was a silent no-op (not visually disabled) when only one
-account existed — now mirrors the backend's refusal, matching the original
-native QML's `enabled: accountsModel.count > 1`. This is real verification of
-the UI/bridge contract, not just "it builds" — what it does *not* cover is the
-QtWebView host itself (the actual native embedding), which needs the
-Basecamp/testnet verification noted above.
+Delivery state per post (pending/propagated/sent/failed) is received and
+logged (`onMessageStateChanged`) but not yet surfaced as a UI badge in the
+native rewrite — a real, contained gap (tracked above), not a design choice.
+
+**UI verified directly against the real native backend**, not a mock: ran the
+built module (`nix run .`), created topics and replies under all three
+posting modes, created additional accounts and switched between them,
+created a private topic and invited a second account's key, and opened the
+Invite / Share-key / account modals — all exercised the actual `.rep`
+replica calls and local store, confirmed via the running app's own logs. One
+real bug was found and fixed this way: the account-switcher modal's list was
+rendering with near-zero height (an `implicitHeight`-based sizing bug
+interacting with a `Layout.fillHeight` child), making entries effectively
+unclickable — fixed by giving that modal a fixed height. This is genuine
+end-to-end verification of the UI/backend contract on a real build, not a
+browser-only simulation.
 
 ### Reliability
 
@@ -231,9 +254,16 @@ subscribe via `delivery_module.storeQuery` (Waku store protocol) for messages
 missed while offline, and an outbox that re-issues an unresolved send until
 delivery_module reports success or failure. Caveat: `storeQuery` is flagged
 upstream as unstable, and actual peer-to-peer propagation (does a "sending…"
-post ever actually reach another instance) is still unverified — next step is
-running a second `nix run .` instance to see if they discover each other over
-testnet 0.4 and exchange a post.
+post ever actually reach another instance) is still unverified. Attempted: a
+second `nix run .` instance with a distinct `--user-dir` to test this — found
+that `--user-dir` isolates the keystore/signing identity (confirmed: a
+genuinely different account key was minted) but *not* this module's own
+local document store, which still resolved to the shared default
+`AppDataLocation` path for both instances. A real cross-instance test needs
+either a harness fix (route this module's `identityDir()` through the same
+per-instance directory keystore_signer already uses) or two separate
+machines — and is additionally blocked on peer connectivity itself (see
+issue #8) being at zero regardless.
 
 ### Performance
 

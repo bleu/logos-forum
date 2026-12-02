@@ -5,9 +5,13 @@ Forked from [jzaki/forum-sample-app](https://github.com/jzaki/forum-sample-app).
 See [README.md](README.md) for architecture and [FURPS.md](FURPS.md) for
 submission status. Work is tracked as GitHub issues, not a local TODO file.
 
-- **Nix is not installed on the host.** All builds run inside
-  `./docker/nix-shell.sh <command>` (a disposable container wrapping
-  `nixos/nix` with flakes enabled). Don't try `nix build` directly on the host.
+- **Nix is installed natively on this host** (flakes enabled) — just run
+  `nix build`/`nix run` directly, no Docker wrapper needed. (An earlier
+  iteration of this project assumed Nix wasn't available on the host and
+  routed everything through `docker/nix-shell.sh`; that script still exists
+  and works if you genuinely don't have Nix, but running the heavy `nix run`
+  target inside Docker-on-macOS did not finish compiling within an hour,
+  while native Nix completes well within one — prefer native.)
 - **`nix build` takes a while on first run** (compiles a lot of Qt/C++ from
   source with no binary cache configured) — run it with `run_in_background` and
   wait for the notification rather than blocking on it.
@@ -17,31 +21,44 @@ submission status. Work is tracked as GitHub issues, not a local TODO file.
   JSON field (most likely `description`) silently corrupts what CMake sees,
   surfacing as a confusing "JSON failed parsing" error pointing at an
   unrelated line/column. Use a period or dash instead.
-- The UI is HTML/JS/CSS in a QtWebView (`src/qml/WebResources.js`,
-  `src/qml/Main.qml`), not native QML widgets — see README's Architecture
-  section before touching either file.
-- `docker/nix-shell.sh` persists `/nix` in a named Docker volume
-  (`logos-forum-nix-store`) across invocations, not the `--rm`'d container.
-  Without that it re-fetches the entire Qt binary cache and re-clones any
-  non-Nix-cached git dependency (e.g. nwaku's own native deps) from scratch
-  every single run. If build caching seems to have reset, check this volume
-  still exists (`docker volume ls`) before assuming something else broke.
-- **`nix run` is not a quick smoke test.** It builds a standalone two-instance
-  dev harness that compiles `delivery_module`'s entire nwaku/Nim networking
-  stack from source (no public binary cache for it) — this did not finish in
-  ~47 minutes even with a warm `/nix` volume. `nix build .#lgx` (the
-  Basecamp-packaging target) is much lighter and does *not* need this — it
-  just repackages the already-built module artifact.
-- **To test the web UI's own logic without a live backend**: extract the HTML
-  from `src/qml/WebResources.js` (strip the `.pragma library` / `var html =`
-  wrapper and un-escape `` \` ``/`\$`/`\\`), serve it with a plain HTTP server,
-  and drive it in a real browser. Simulate the backend by calling
-  `window.__onBackendEvent({type: "props"|"topicReceived"|..., ...})` directly
-  in the page's console/JS — this is the exact shape `Main.qml` sends, so it
-  exercises the real rendering/dispatch logic without needing the native
-  build. Read dispatched actions back with `window.__drainOutbox()`. This
-  caught a real bug (the Delete-account button) that `nix build` alone
-  wouldn't have.
+- **Gotcha: `nix run .` with `src = ./.;` in `flake.nix` only sees
+  git-tracked files.** Nix flakes resolve a local path source against the
+  git index, not the raw filesystem — a new file you haven't `git add`ed yet
+  is invisible to the build even though it's not gitignored. If a new QML
+  sibling file (or anything else under the flake's source) seems to vanish
+  in the built artifact with no error, check `git status` before assuming
+  the build system is broken.
+- The UI is **native QML** (`src/qml/Main.qml`), bound directly to the
+  backend replica's PROPs/SIGNALs/SLOTs — no WebView, no HTML/JS bridge. An
+  earlier iteration used an HTML/JS/CSS page inside a `QtWebView`
+  (`src/qml/WebResources.js`, now deleted); that was abandoned after
+  extensive diagnosis showed the page's own JavaScript could not be made to
+  execute reliably inside WKWebView on macOS regardless of loading method
+  (see issue #3 and `FURPS.md`'s Approach section for the full story). Don't
+  reintroduce a WebView for this UI without re-reading that history first.
+- **`nix run` is not a quick smoke test.** It builds a standalone dev harness
+  that compiles `delivery_module`'s entire nwaku/Nim networking stack from
+  source (no public binary cache for it) — budget 20–50 minutes on a cold
+  Nix store, fast on a warm one. `nix build .#lgx` (the Basecamp-packaging
+  target) is much lighter and does *not* need this — it just repackages the
+  already-built module artifact.
+- **Testing two local instances**: the standalone binary accepts
+  `--user-dir <path>` (or launch via `nix run . -- --user-dir <path>`) to
+  isolate keystore/signing identity per instance — confirmed this mints a
+  genuinely separate account key. It does **not** currently isolate this
+  module's own local CRDT store (`identityDir()` in
+  `logos_forum_backend.cpp` falls back to the shared `AppDataLocation` path
+  unless `LOGOS_USER_DIR` is set as an actual environment variable, which
+  `--user-dir` does not do for this module) — two instances will show the
+  same locally-cached topics regardless. Fixing this cleanly would mean
+  routing `identityDir()` through whatever directory keystore_signer itself
+  resolves `--user-dir` to.
+- **No automated test suite exists yet.** The most direct next step for
+  backend logic is a plain C++ test of `private_topic_crypto`'s pure
+  functions (keygen/seal/open) — no `nix run` or even a running backend
+  needed. For the UI, Qt Quick Test (`QtTest` + `TestCase` in QML) is the
+  native equivalent of what used to be a browser-based WebView test; there
+  is no browser-based shortcut available anymore since the UI is native QML.
 
 # Idea to Logos App (NOT web frameworks)
 

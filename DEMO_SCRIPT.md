@@ -16,10 +16,7 @@ terminal/UI output visible throughout.
 ## Outline
 
 1. **Setup (screen: terminal)**
-   - Clone the repo fresh, run `./docker/nix-shell.sh nix build -L`.
-   - Narrate: Nix is intentionally not on the host; show the Docker container
-     doing the build instead, so the demo also proves the README's build
-     instructions are accurate from a clean clone.
+   - Clone the repo fresh, run `nix build -L` (native Nix, no container).
    - Show the CI badge/link as corroborating evidence this isn't a one-off.
 
 2. **Load in Basecamp (screen: Basecamp)**
@@ -55,10 +52,12 @@ terminal/UI output visible throughout.
      honest status from FURPS.md instead of staging something that doesn't
      actually work end to end.
 
-6. **Placeholder recovery (screen: either instance)**
-   - Trigger the out-of-order case (or narrate it if hard to trigger live):
-     a reply arrives before its topic, shows as a placeholder with a restore
-     box; paste the real title to resolve it.
+6. **Placeholder recovery (screen: either instance)** — *skip until the
+   native UI gets a hook for this (see FURPS.md "What's missing"); the
+   backend slot (`reconstructTopic`) works, it's just not wired into a
+   button yet.*
+   - Trigger the out-of-order case: a reply arrives before its topic, shows
+     as a placeholder; paste the real title to resolve it.
 
 7. **Wrap-up (screen: terminal/README)**
    - Point at FURPS.md and the issue tracker as the honest status record.

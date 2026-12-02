@@ -26,7 +26,6 @@
       "runtime": [
         "sqlite",
         "nlohmann_json",
-        "qt6.qtwebview",
         "openssl"
       ]
     },
