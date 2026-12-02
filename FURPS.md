@@ -141,12 +141,30 @@ next step is a native two-account test.
       content topics succeeded — not a fallback/error string), a real
       `keystore_signer` account was minted and shown, and creating a topic
       appeared instantly (confirms the local-first write path end to end).
-      What's still unverified is actual **peer-to-peer message exchange**
-      (two instances trading a post over testnet 0.4) — next step, not blocked
-      on anything, just needs running a second `nix run .` instance. The
-      earlier environment-limitation note (Docker-on-macOS couldn't compile
-      nwaku in ~47min) is now moot: native Nix on the host's own hardware got
-      through the full build in well under an hour.
+      What's still unverified is actual **peer-to-peer message exchange**, and
+      this now looks environment/infra-blocked rather than something more
+      `nix run` attempts would resolve: `delivery_module`'s discv5 discovery
+      reported `Random lookup complete found=0` every ~60s for 20+ minutes
+      straight (`notConnectedPeers=6`, `totalConnections=0/150` unchanged the
+      whole time) against the `logos.test` preset. Ruled out: a blanket local
+      network/UDP block (tested working), Tailscale interference (confirmed
+      not routing general traffic). Found direct evidence this is a known
+      upstream issue: Logos's own roadmap
+      (`logos-co/roadmap/content/messaging/roadmap/milestones/2026-fleet-stability.md`)
+      has an open milestone explicitly naming `logos.test` ("Logos testnet
+      staging fleet") with an unresolved deliverable reading "Resolve known
+      fleet stability issues ... **Discovery issues** blocking DST
+      benchmarking" — the exact symptom here — and states outright that
+      `logos.test`/`logos.dev` have no monitoring/dashboards yet, so even the
+      Logos team can't currently confirm this fleet's live status from a
+      dashboard. A 2026-06-22 update separately documents a real past incident
+      ("Diagnosed degraded `logos.test` bootstrap fleet issues", wrong
+      external IPs). Conclusion: most likely the Logos delivery team's own
+      acknowledged, open discovery/stability problem on this staging fleet,
+      not something in this repo's control to fix. The earlier
+      environment-limitation note (Docker-on-macOS couldn't compile nwaku in
+      ~47min) is separately resolved: native Nix on the host's own hardware
+      gets through the full build in well under an hour.
 - [~] Basecamp GUI loadable with local build instructions — `nix build .#lgx`
       produces a correctly-structured portable module artifact (verified by
       extracting it: `manifest.json` with the right name/dependencies/hashes,
