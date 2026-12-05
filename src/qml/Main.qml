@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Shapes
 
 // Native QML forum UI ("Commons"), bound directly to the logos_forum backend
 // replica's PROPs/SIGNALs/SLOTs — no WebView, no HTML/JS bridge. Visual
@@ -12,7 +13,7 @@ Item {
 
     // ── Theme ────────────────────────────────────────────────────────────────
     QtObject {
-        id: Theme
+        id: theme
         readonly property color pageBg: "#0D0E10"
         readonly property color surface: "#111317"
         readonly property color surfaceRaised: "#14161A"
@@ -82,7 +83,7 @@ Item {
         }
     }
     function deliveryColor(state) {
-        return state === "failed" ? Theme.danger : (state === "sent" || state === "propagated" ? Theme.success : Theme.info);
+        return state === "failed" ? theme.danger : (state === "sent" || state === "propagated" ? theme.success : theme.info);
     }
     function isMine(id, author) {
         return !!root.deliveryStates[id] || (!!author && !!root.backend && author === root.backend.myAddress);
@@ -141,7 +142,7 @@ Item {
         return cells;
     }
     function identiconColor(seed) {
-        var palette = Theme.glyphColors;
+        var palette = theme.glyphColors;
         return palette[root.hashString(seed || "?") % palette.length];
     }
     function shortAddr(a) {
@@ -295,23 +296,40 @@ Item {
     component AppButton: Rectangle {
         id: btn
         property string text: ""
+        property string iconPath: ""
+        property bool iconHasRect: false
         property bool primary: false
         property bool enabled2: true
         signal clicked()
-        implicitWidth: label.implicitWidth + 28
+        implicitWidth: row.implicitWidth + 28
         implicitHeight: 44
-        radius: Theme.radiusSm
-        color: !enabled2 ? Theme.surface : (primary ? Theme.accent : (ma.containsMouse ? Theme.hover : "transparent"))
+        radius: theme.radiusSm
+        color: !enabled2 ? theme.surface : (primary ? theme.accent : (ma.containsMouse ? theme.hover : "transparent"))
         Behavior on color { ColorAnimation { duration: 100 } }
         border.width: primary ? 0 : 1
-        border.color: Theme.borderStronger
-        Text {
-            id: label
+        border.color: theme.borderStronger
+        Row {
+            id: row
             anchors.centerIn: parent
-            text: btn.text
-            font.pixelSize: 14
-            font.weight: btn.primary ? Font.DemiBold : Font.Normal
-            color: !btn.enabled2 ? Theme.textFaint : (btn.primary ? Theme.accentInk : Theme.textSecondary)
+            spacing: 8
+            Icon {
+                visible: btn.iconPath.length > 0
+                anchors.verticalCenter: parent.verticalCenter
+                implicitWidth: 16; implicitHeight: 16
+                d: btn.iconPath
+                sw: 2.2
+                hasRect: btn.iconHasRect
+                rx: 3; ry: 11; rw: 18; rh: 11; rrad: 2
+                stroke: !btn.enabled2 ? theme.textFaint : (btn.primary ? theme.accentInk : theme.textSecondary)
+            }
+            Text {
+                id: label
+                anchors.verticalCenter: parent.verticalCenter
+                text: btn.text
+                font.pixelSize: 14
+                font.weight: btn.primary ? Font.DemiBold : Font.Normal
+                color: !btn.enabled2 ? theme.textFaint : (btn.primary ? theme.accentInk : theme.textSecondary)
+            }
         }
         MouseArea {
             id: ma
@@ -328,10 +346,10 @@ Item {
         property string placeholder: ""
         property bool big: false
         implicitHeight: big ? 56 : 44
-        radius: Theme.radiusSm
-        color: Theme.surface
+        radius: theme.radiusSm
+        color: theme.surface
         border.width: 1
-        border.color: input.activeFocus ? Theme.info : Theme.borderStronger
+        border.color: input.activeFocus ? theme.info : theme.borderStronger
         Behavior on border.color { ColorAnimation { duration: 100 } }
         TextInput {
             id: input
@@ -340,14 +358,15 @@ Item {
             anchors.rightMargin: 16
             verticalAlignment: TextInput.AlignVCenter
             font.pixelSize: field.big ? 20 : 14
-            font.family: field.big ? Theme.fontSerif : ""
-            color: Theme.text
-            selectionColor: Theme.info
+            font.family: field.big ? theme.fontSerif : ""
+            color: theme.text
+            selectionColor: theme.info
+            selectByMouse: true
             clip: true
             Text {
                 visible: input.text.length === 0
                 text: field.placeholder
-                color: Theme.textPlaceholder
+                color: theme.textPlaceholder
                 font: input.font
                 anchors.verticalCenter: parent.verticalCenter
             }
@@ -358,10 +377,10 @@ Item {
         id: area
         property alias text: input.text
         property string placeholder: ""
-        radius: Theme.radiusSm
-        color: Theme.surface
+        radius: theme.radiusSm
+        color: theme.surface
         border.width: 1
-        border.color: input.activeFocus ? Theme.info : Theme.borderStronger
+        border.color: input.activeFocus ? theme.info : theme.borderStronger
         Behavior on border.color { ColorAnimation { duration: 100 } }
         Flickable {
             anchors.fill: parent
@@ -373,12 +392,13 @@ Item {
                 width: parent.width
                 wrapMode: TextEdit.Wrap
                 font.pixelSize: 14
-                color: Theme.text
-                selectionColor: Theme.info
+                color: theme.text
+                selectionColor: theme.info
+                selectByMouse: true
                 Text {
                     visible: input.text.length === 0
                     text: area.placeholder
-                    color: Theme.textPlaceholder
+                    color: theme.textPlaceholder
                     font.pixelSize: 14
                 }
             }
@@ -386,10 +406,88 @@ Item {
     }
 
     component Card: Rectangle {
-        radius: Theme.radiusLg
-        color: Theme.surfaceRaised
+        radius: theme.radiusLg
+        color: theme.surfaceRaised
         border.width: 1
-        border.color: Theme.borderStrong
+        border.color: theme.borderStrong
+    }
+
+    // ── Vector line icons ───────────────────────────────────────────────────
+    // Icon24 renders child shapes authored directly in a 24x24 SVG viewBox
+    // (the same coordinate space the mockup's inline SVGs use), scaled to fit
+    // whatever size is requested — so `d` strings below are pasted verbatim
+    // from the design's <path d="...">.
+    component Icon24: Item {
+        id: icon24
+        default property alias content: vb.children
+        implicitWidth: 20
+        implicitHeight: 20
+        width: implicitWidth
+        height: implicitHeight
+        Item {
+            id: vb
+            width: 24
+            height: 24
+            transform: Scale { origin.x: 0; origin.y: 0; xScale: icon24.width / 24; yScale: icon24.height / 24 }
+        }
+    }
+
+    component IconPath: Shape {
+        id: pathRoot
+        property string d: ""
+        property color stroke: theme.textTertiary
+        property real sw: 2
+        anchors.fill: parent
+        preferredRendererType: Shape.CurveRenderer
+        ShapePath {
+            strokeWidth: pathRoot.sw
+            strokeColor: pathRoot.stroke
+            fillColor: "transparent"
+            capStyle: ShapePath.RoundCap
+            joinStyle: ShapePath.RoundJoin
+            PathSvg { path: pathRoot.d }
+        }
+    }
+
+    component IconCircle: Rectangle {
+        id: circRoot
+        property real cx: 12
+        property real cy: 12
+        property real r: 10
+        property color stroke: theme.textTertiary
+        property real sw: 2
+        x: cx - r; y: cy - r; width: r * 2; height: r * 2; radius: r
+        color: "transparent"
+        border.width: sw
+        border.color: stroke
+    }
+
+    // A single-color line icon: a stroked path (`d`), optionally with an
+    // extra circle or rounded rect (several mockup icons, e.g. the people
+    // icon or the offline/draft "lock", combine a path with a <circle> or
+    // <rect> the SVG mini-language can't express as one path).
+    component Icon: Icon24 {
+        id: iconRoot
+        property string d: ""
+        property color stroke: theme.textTertiary
+        property real sw: 2
+        property bool hasCircle: false
+        property real ccx: 12
+        property real ccy: 12
+        property real cr: 10
+        property bool hasRect: false
+        property real rx: 3
+        property real ry: 11
+        property real rw: 18
+        property real rh: 11
+        property real rrad: 2
+        IconPath { visible: iconRoot.d.length > 0; width: 24; height: 24; d: iconRoot.d; stroke: iconRoot.stroke; sw: iconRoot.sw }
+        IconCircle { visible: iconRoot.hasCircle; cx: iconRoot.ccx; cy: iconRoot.ccy; r: iconRoot.cr; stroke: iconRoot.stroke; sw: iconRoot.sw }
+        Rectangle {
+            visible: iconRoot.hasRect
+            x: iconRoot.rx; y: iconRoot.ry; width: iconRoot.rw; height: iconRoot.rh; radius: iconRoot.rrad
+            color: "transparent"; border.width: iconRoot.sw; border.color: iconRoot.stroke
+        }
     }
 
     component DeliveryBadge: Rectangle {
@@ -423,9 +521,9 @@ Item {
         width: size
         height: size
         radius: size * 0.27
-        color: Theme.iconBg
+        color: theme.iconBg
         border.width: isAnon ? 1 : 0
-        border.color: Theme.borderStronger
+        border.color: theme.borderStronger
         Grid {
             anchors.centerIn: parent
             visible: !glyphRoot.isAnon
@@ -441,38 +539,46 @@ Item {
                 }
             }
         }
-        Text {
+        Icon {
             visible: glyphRoot.isAnon
             anchors.centerIn: parent
-            text: "?"
-            font.pixelSize: glyphRoot.size * 0.4
-            color: Theme.textFaint
+            implicitWidth: glyphRoot.size * 0.5; implicitHeight: glyphRoot.size * 0.5
+            stroke: theme.textFaint
+            sw: 1.8
+            d: "M9 10h.01M15 10h.01M12 2a8 8 0 0 0-8 8v12l3-3 2.5 2.5L12 19l2.5 2.5L17 19l3 3V10a8 8 0 0 0-8-8z"
         }
     }
 
     component NavItem: Rectangle {
         id: navItem
         property string label: ""
-        property string icon: ""
+        property string iconPath: ""
+        property bool iconHasCircle: false
         property bool active: false
         property int badge: 0
         signal activated()
         Layout.fillWidth: true
         Layout.preferredHeight: 44
-        radius: Theme.radiusSm
-        color: active ? Theme.navActiveBg : (navMa.containsMouse ? Theme.hover : "transparent")
+        radius: theme.radiusSm
+        color: active ? theme.navActiveBg : (navMa.containsMouse ? theme.hover : "transparent")
         Behavior on color { ColorAnimation { duration: 80 } }
         RowLayout {
             anchors.fill: parent
             anchors.leftMargin: 12
             anchors.rightMargin: 12
             spacing: 12
-            Text { text: navItem.icon; font.pixelSize: 16 }
+            Icon {
+                implicitWidth: 20; implicitHeight: 20
+                d: navItem.iconPath
+                hasCircle: navItem.iconHasCircle
+                ccx: 12; ccy: 7; cr: 4
+                stroke: navItem.active ? theme.accent : theme.textTertiary
+            }
             Text {
                 text: navItem.label
                 font.pixelSize: 14
                 font.weight: navItem.active ? Font.DemiBold : Font.Normal
-                color: navItem.active ? Theme.text : Theme.textTertiary
+                color: navItem.active ? theme.text : theme.textTertiary
                 Layout.fillWidth: true
             }
             Rectangle {
@@ -480,14 +586,14 @@ Item {
                 implicitWidth: Math.max(22, badgeText.implicitWidth + 14)
                 implicitHeight: 22
                 radius: 11
-                color: Qt.rgba(Theme.info.r, Theme.info.g, Theme.info.b, 0.16)
+                color: Qt.rgba(theme.info.r, theme.info.g, theme.info.b, 0.16)
                 Text {
                     id: badgeText
                     anchors.centerIn: parent
                     text: navItem.badge
                     font.pixelSize: 12
                     font.weight: Font.DemiBold
-                    color: Theme.infoBg
+                    color: theme.infoBg
                 }
             }
         }
@@ -509,7 +615,7 @@ Item {
     }
 
     // ── Root background + layout ─────────────────────────────────────────────
-    Rectangle { anchors.fill: parent; color: Theme.pageBg }
+    Rectangle { anchors.fill: parent; color: theme.pageBg }
 
     RowLayout {
         anchors.fill: parent
@@ -517,6 +623,12 @@ Item {
 
         // ── Sidebar ──────────────────────────────────────────────────────────
         ColumnLayout {
+            // A nested Layout type defaults Layout.fillWidth to true (unlike a
+            // plain Item), so without this override it grows to consume all
+            // leftover space from the StackLayout next to it, which starts at
+            // implicitWidth 0 (its Flickable pages don't report one) and has
+            // nothing to claim space with.
+            Layout.fillWidth: false
             Layout.preferredWidth: 248
             Layout.fillHeight: true
             spacing: 24
@@ -538,20 +650,20 @@ Item {
                         spacing: 10
                         Item {
                             Layout.preferredWidth: 28; Layout.preferredHeight: 26
-                            Rectangle { x: 0; width: 18; height: 18; radius: 9; color: "transparent"; border.width: 1.6; border.color: Theme.text; anchors.verticalCenter: parent.verticalCenter }
-                            Rectangle { x: 10; width: 18; height: 18; radius: 9; color: "transparent"; border.width: 1.6; border.color: Theme.accent; anchors.verticalCenter: parent.verticalCenter }
+                            Rectangle { x: 0; width: 18; height: 18; radius: 9; color: "transparent"; border.width: 1.6; border.color: theme.text; anchors.verticalCenter: parent.verticalCenter }
+                            Rectangle { x: 10; width: 18; height: 18; radius: 9; color: "transparent"; border.width: 1.6; border.color: theme.accent; anchors.verticalCenter: parent.verticalCenter }
                         }
-                        Text { text: "Commons"; font.family: Theme.fontSerif; font.pixelSize: 22; font.weight: Font.Medium; color: Theme.text }
+                        Text { text: "Commons"; font.family: theme.fontSerif; font.pixelSize: 22; font.weight: Font.Medium; color: theme.text }
                     }
 
                     // Identity card
                     Rectangle {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 64
-                        radius: Theme.radiusMd
-                        color: Theme.surfaceRaised
+                        radius: theme.radiusMd
+                        color: theme.surfaceRaised
                         border.width: 1
-                        border.color: Theme.border
+                        border.color: theme.border
                         RowLayout {
                             anchors.fill: parent
                             anchors.margins: 12
@@ -562,15 +674,15 @@ Item {
                                 spacing: 1
                                 Text {
                                     text: backend && backend.myLabel ? backend.myLabel : "Preparing…"
-                                    font.pixelSize: 14; font.weight: Font.Medium; color: Theme.text
+                                    font.pixelSize: 14; font.weight: Font.Medium; color: theme.text
                                     elide: Text.ElideRight; Layout.fillWidth: true
                                 }
                                 Text {
                                     text: "uid·" + root.shortAddr(backend ? backend.myAddress : "")
-                                    font.family: Theme.fontMono; font.pixelSize: 12; color: Theme.textFaint
+                                    font.family: theme.fontMono; font.pixelSize: 12; color: theme.textFaint
                                 }
                             }
-                            Text { text: "⌄"; font.pixelSize: 16; color: Theme.textFaint }
+                            Icon { implicitWidth: 16; implicitHeight: 16; d: "m6 9 6 6 6-6"; stroke: theme.textFaint }
                         }
                         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.currentView = "identities" }
                     }
@@ -580,17 +692,17 @@ Item {
                         Layout.fillWidth: true
                         spacing: 4
                         NavItem {
-                            label: "Topics"; icon: "☰"
+                            label: "Topics"; iconPath: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"
                             active: root.currentView === "forum" && root.feedFilter === "topics"
                             onActivated: root.goToFeed("topics")
                         }
                         NavItem {
-                            label: "My posts"; icon: "📝"
+                            label: "My posts"; iconPath: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M16 13H8 M16 17H8"
                             active: root.currentView === "forum" && root.feedFilter === "mine"
                             onActivated: root.goToFeed("mine")
                         }
                         NavItem {
-                            label: "Outbox"; icon: "📤"
+                            label: "Outbox"; iconPath: "m22 2-7 20-4-9-9-4z M22 2 11 13"
                             active: root.currentView === "forum" && root.feedFilter === "outbox"
                             badge: {
                                 var n = 0;
@@ -606,7 +718,7 @@ Item {
                             onActivated: root.goToFeed("outbox")
                         }
                         NavItem {
-                            label: "Identities"; icon: "👤"
+                            label: "Identities"; iconPath: "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"; iconHasCircle: true
                             active: root.currentView === "identities"
                             onActivated: root.currentView = "identities"
                         }
@@ -618,10 +730,10 @@ Item {
                     Rectangle {
                         Layout.fillWidth: true
                         Layout.preferredHeight: statusCol.implicitHeight + 28
-                        radius: Theme.radiusMd
-                        color: Theme.surface
+                        radius: theme.radiusMd
+                        color: theme.surface
                         border.width: 1
-                        border.color: Theme.border
+                        border.color: theme.border
                         ColumnLayout {
                             id: statusCol
                             anchors.fill: parent
@@ -629,24 +741,24 @@ Item {
                             spacing: 10
                             RowLayout {
                                 spacing: 8
-                                Rectangle { width: 8; height: 8; radius: 4; color: backend && backend.nodeReady ? Theme.success : Theme.warn }
+                                Rectangle { width: 8; height: 8; radius: 4; color: backend && backend.nodeReady ? theme.success : theme.warn }
                                 Text {
                                     text: backend ? backend.status : "Starting…"
                                     font.pixelSize: 12; font.weight: Font.Medium
-                                    color: backend && backend.nodeReady ? Theme.text : Theme.warnText
+                                    color: backend && backend.nodeReady ? theme.text : theme.warnText
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
                                 }
                             }
                             RowLayout {
                                 Layout.fillWidth: true
-                                Text { text: "Delivery"; font.pixelSize: 11; color: Theme.textFaint; Layout.fillWidth: true }
-                                Text { text: backend && backend.nodeReady ? "live" : "connecting"; font.family: Theme.fontMono; font.pixelSize: 11; color: Theme.textTertiary }
+                                Text { text: "Delivery"; font.pixelSize: 11; color: theme.textFaint; Layout.fillWidth: true }
+                                Text { text: backend && backend.nodeReady ? "live" : "connecting"; font.family: theme.fontMono; font.pixelSize: 11; color: theme.textTertiary }
                             }
                             RowLayout {
                                 Layout.fillWidth: true
-                                Text { text: "Topic"; font.pixelSize: 11; color: Theme.textFaint; Layout.fillWidth: true; elide: Text.ElideRight }
-                                Text { text: backend ? backend.topic : ""; font.family: Theme.fontMono; font.pixelSize: 11; color: Theme.textTertiary; elide: Text.ElideLeft; Layout.preferredWidth: 90; horizontalAlignment: Text.AlignRight }
+                                Text { text: "Topic"; font.pixelSize: 11; color: theme.textFaint; Layout.fillWidth: true; elide: Text.ElideRight }
+                                Text { text: backend ? backend.topic : ""; font.family: theme.fontMono; font.pixelSize: 11; color: theme.textTertiary; elide: Text.ElideLeft; Layout.preferredWidth: 90; horizontalAlignment: Text.AlignRight }
                             }
                         }
                     }
@@ -688,19 +800,20 @@ Item {
                                 spacing: 8
                                 Text {
                                     text: root.feedFilter === "mine" ? "My posts" : (root.feedFilter === "outbox" ? "Outbox" : "Topics")
-                                    font.family: Theme.fontSerif; font.pixelSize: 42; font.weight: Font.Normal; color: Theme.text
+                                    font.family: theme.fontSerif; font.pixelSize: 42; font.weight: Font.Normal; color: theme.text
                                 }
                                 Text {
                                     text: root.feedFilter === "mine" ? "Everything you've posted, under any identity." :
                                           (root.feedFilter === "outbox" ? "Posts still sending or waiting for a reachable peer." :
                                           "Open, educational discussion with no server in the middle and no profile that follows you around.")
-                                    color: Theme.textTertiary
+                                    color: theme.textTertiary
                                     wrapMode: Text.Wrap
                                     Layout.maximumWidth: 480
                                 }
                             }
                             AppButton {
-                                text: "+  New topic"
+                                text: "New topic"
+                                iconPath: "M12 5v14M5 12h14"
                                 primary: true
                                 onClicked: root.currentView = "compose"
                             }
@@ -709,14 +822,14 @@ Item {
                         Card {
                             Layout.fillWidth: true
                             Layout.preferredHeight: feedList.count === 0 ? 160 : (feedList.count * 94)
-                            radius: Theme.radiusLg
+                            radius: theme.radiusLg
 
                             Text {
                                 anchors.centerIn: parent
                                 visible: feedRepeater.count === 0
                                 text: root.feedFilter === "outbox" ? "Nothing waiting to send" :
                                       (root.feedFilter === "mine" ? "You haven't posted yet" : "No topics yet — start one above")
-                                color: Theme.textFaint
+                                color: theme.textFaint
                             }
 
                             ColumnLayout {
@@ -744,9 +857,9 @@ Item {
                                                  (root.feedFilter === "outbox" && root.isOutboxState(deliveryState))
                                         Layout.fillWidth: true
                                         Layout.preferredHeight: visible ? 94 : 0
-                                        color: rowMa.containsMouse ? Theme.hover : "transparent"
+                                        color: rowMa.containsMouse ? theme.hover : "transparent"
                                         Behavior on color { ColorAnimation { duration: 80 } }
-                                        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.border; visible: feedRow.visible }
+                                        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: theme.border; visible: feedRow.visible }
 
                                         RowLayout {
                                             anchors.fill: parent
@@ -767,13 +880,19 @@ Item {
                                                 spacing: 6
                                                 RowLayout {
                                                     spacing: 10
-                                                    Text { text: feedRow.isPrivate ? "🔒" : ""; font.pixelSize: 13 }
+                                                    Icon {
+                                                        visible: feedRow.isPrivate
+                                                        implicitWidth: 14; implicitHeight: 14
+                                                        stroke: theme.textFaint
+                                                        hasRect: true; rx: 3; ry: 11; rw: 18; rh: 11; rrad: 2
+                                                        d: "M7 11V7a5 5 0 0 1 10 0v4"
+                                                    }
                                                     Text {
                                                         text: feedRow.placeholder ? "New topic — click to restore" :
                                                               (feedRow.isPrivate && feedRow.locked ? "Locked private topic" : (feedRow.title || "(untitled)"))
-                                                        font.family: Theme.fontSerif; font.pixelSize: 20; font.weight: Font.Medium
+                                                        font.family: theme.fontSerif; font.pixelSize: 20; font.weight: Font.Medium
                                                         font.italic: feedRow.placeholder || (feedRow.isPrivate && feedRow.locked)
-                                                        color: feedRow.placeholder ? Theme.textFaint : Theme.text
+                                                        color: feedRow.placeholder ? theme.textFaint : theme.text
                                                         elide: Text.ElideRight
                                                         Layout.fillWidth: true
                                                     }
@@ -782,7 +901,7 @@ Item {
                                                 Text {
                                                     text: feedRow.placeholder ? "A reply arrived before this topic — restore it to read the thread" :
                                                           (feedRow.isPrivate && feedRow.locked ? "" : feedRow.body)
-                                                    color: Theme.textTertiary
+                                                    color: theme.textTertiary
                                                     font.pixelSize: 13
                                                     elide: Text.ElideRight
                                                     maximumLineCount: 1
@@ -791,16 +910,21 @@ Item {
                                                 RowLayout {
                                                     visible: !feedRow.placeholder
                                                     spacing: 10
-                                                    Text { text: feedRow.alias ? feedRow.alias : (feedRow.author ? "uid" : "Anonymous"); color: Theme.textSecondary; font.pixelSize: 13 }
-                                                    Text { text: feedRow.author ? ("·" + root.shortAddr(feedRow.author)) : ""; font.family: Theme.fontMono; font.pixelSize: 12; color: Theme.textFaint }
+                                                    Text { text: feedRow.alias ? feedRow.alias : (feedRow.author ? "uid" : "Anonymous"); color: theme.textSecondary; font.pixelSize: 13 }
+                                                    Text { text: feedRow.author ? ("·" + root.shortAddr(feedRow.author)) : ""; font.family: theme.fontMono; font.pixelSize: 12; color: theme.textFaint }
                                                 }
                                             }
                                             ColumnLayout {
                                                 visible: !feedRow.placeholder
                                                 Layout.alignment: Qt.AlignTop
                                                 spacing: 2
-                                                Text { text: "💬 " + root.replyCountFor(feedRow.topicId); color: Theme.textSecondary; font.pixelSize: 13; Layout.alignment: Qt.AlignRight }
-                                                Text { text: root.fmtTime(feedRow.ts); color: Theme.textFaint; font.pixelSize: 12; Layout.alignment: Qt.AlignRight }
+                                                RowLayout {
+                                                    Layout.alignment: Qt.AlignRight
+                                                    spacing: 6
+                                                    Icon { implicitWidth: 15; implicitHeight: 15; stroke: theme.textSecondary; d: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" }
+                                                    Text { text: root.replyCountFor(feedRow.topicId); color: theme.textSecondary; font.pixelSize: 13 }
+                                                }
+                                                Text { text: root.fmtTime(feedRow.ts); color: theme.textFaint; font.pixelSize: 12; Layout.alignment: Qt.AlignRight }
                                             }
                                         }
                                         MouseArea {
@@ -831,23 +955,34 @@ Item {
                         spacing: 20
                         visible: root.selectedTopicId !== ""
 
-                        AppButton { text: "←  All topics"; onClicked: root.goToFeed(root.feedFilter) }
+                        AppButton { text: "All topics"; iconPath: "M19 12H5M12 19l-7-7 7-7"; onClicked: root.goToFeed(root.feedFilter) }
 
                         Rectangle {
                             visible: root.currentTopic && !root.currentTopic.placeholder && (!backend || !backend.nodeReady)
                             Layout.fillWidth: true
                             Layout.preferredHeight: offlineText.implicitHeight + 28
-                            color: Qt.rgba(Theme.warn.r, Theme.warn.g, Theme.warn.b, 0.08)
-                            radius: Theme.radiusSm
+                            color: Qt.rgba(theme.warn.r, theme.warn.g, theme.warn.b, 0.08)
+                            radius: theme.radiusSm
                             border.width: 1
-                            border.color: Qt.rgba(Theme.warn.r, Theme.warn.g, Theme.warn.b, 0.32)
-                            Text {
-                                id: offlineText
+                            border.color: Qt.rgba(theme.warn.r, theme.warn.g, theme.warn.b, 0.32)
+                            RowLayout {
                                 anchors.fill: parent
                                 anchors.margins: 14
-                                text: "⚠️  You're offline. Replies are saved on this device and will send once a peer is reachable."
-                                color: Theme.warnText
-                                wrapMode: Text.Wrap
+                                spacing: 12
+                                Icon {
+                                    Layout.alignment: Qt.AlignTop
+                                    implicitWidth: 18; implicitHeight: 18
+                                    stroke: theme.warnText
+                                    hasCircle: true; ccx: 12; ccy: 12; cr: 10
+                                    d: "M12 8v4M12 16h.01"
+                                }
+                                Text {
+                                    id: offlineText
+                                    Layout.fillWidth: true
+                                    text: "You're offline. Replies are saved on this device and will send once a peer is reachable."
+                                    color: theme.warnText
+                                    wrapMode: Text.Wrap
+                                }
                             }
                         }
 
@@ -860,14 +995,14 @@ Item {
                             Text { text: "🧩"; font.pixelSize: 32; Layout.alignment: Qt.AlignHCenter }
                             Text {
                                 text: "This topic hasn't arrived yet — only a reply to it has."
-                                color: Theme.text; wrapMode: Text.Wrap; Layout.alignment: Qt.AlignHCenter
+                                color: theme.text; wrapMode: Text.Wrap; Layout.alignment: Qt.AlignHCenter
                             }
                             Text {
                                 text: "Paste its title (shared out of band) to restore it:"
-                                color: Theme.textTertiary; font.pixelSize: 13; Layout.alignment: Qt.AlignHCenter
+                                color: theme.textTertiary; font.pixelSize: 13; Layout.alignment: Qt.AlignHCenter
                             }
                             AppField { id: restoreTitle; Layout.fillWidth: true; Layout.maximumWidth: 420; Layout.alignment: Qt.AlignHCenter; placeholder: "Topic title…" }
-                            Text { id: restoreError; color: Theme.danger; font.pixelSize: 12; visible: text.length > 0; Layout.alignment: Qt.AlignHCenter }
+                            Text { id: restoreError; color: theme.danger; font.pixelSize: 12; visible: text.length > 0; Layout.alignment: Qt.AlignHCenter }
                             AppButton {
                                 text: "Restore"; primary: true; Layout.alignment: Qt.AlignHCenter
                                 onClicked: {
@@ -885,9 +1020,15 @@ Item {
                             Layout.topMargin: 40
                             spacing: 10
                             visible: root.currentTopic && !root.currentTopic.placeholder && root.currentTopic.isPrivate && root.currentTopic.locked
-                            Text { text: "🔒"; font.pixelSize: 32; Layout.alignment: Qt.AlignHCenter }
-                            Text { text: "You don't have access to this private topic."; color: Theme.text; wrapMode: Text.Wrap; Layout.alignment: Qt.AlignHCenter }
-                            Text { text: "Ask a member to invite your encryption key:"; color: Theme.textTertiary; font.pixelSize: 13; Layout.alignment: Qt.AlignHCenter }
+                            Icon {
+                                Layout.alignment: Qt.AlignHCenter
+                                implicitWidth: 32; implicitHeight: 32
+                                stroke: theme.textFaint
+                                hasRect: true; rx: 3; ry: 11; rw: 18; rh: 11; rrad: 2
+                                d: "M7 11V7a5 5 0 0 1 10 0v4"
+                            }
+                            Text { text: "You don't have access to this private topic."; color: theme.text; wrapMode: Text.Wrap; Layout.alignment: Qt.AlignHCenter }
+                            Text { text: "Ask a member to invite your encryption key:"; color: theme.textTertiary; font.pixelSize: 13; Layout.alignment: Qt.AlignHCenter }
                             AppField { Layout.fillWidth: true; Layout.maximumWidth: 420; Layout.alignment: Qt.AlignHCenter; text: backend ? backend.myEncPublicKey : "" }
                         }
 
@@ -901,14 +1042,19 @@ Item {
                                 spacing: 10
                                 Text {
                                     text: root.currentTopic ? root.currentTopic.title : ""
-                                    font.family: Theme.fontSerif; font.pixelSize: 38; font.weight: Font.Normal
-                                    color: Theme.text; wrapMode: Text.Wrap; Layout.fillWidth: true
+                                    font.family: theme.fontSerif; font.pixelSize: 38; font.weight: Font.Normal
+                                    color: theme.text; wrapMode: Text.Wrap; Layout.fillWidth: true
                                 }
                                 RowLayout {
                                     spacing: 10
-                                    Text { text: root.currentTopic && root.currentTopic.isPrivate ? "🔒 Private" : ""; color: Theme.textFaint; font.pixelSize: 12 }
-                                    Text { text: root.replyCountFor(root.selectedTopicId) + " replies"; color: Theme.textFaint; font.pixelSize: 12 }
-                                    Text { text: root.currentTopic ? root.fmtTime(root.currentTopic.ts) : ""; color: Theme.textFaint; font.pixelSize: 12 }
+                                    RowLayout {
+                                        visible: !!root.currentTopic && root.currentTopic.isPrivate
+                                        spacing: 5
+                                        Icon { implicitWidth: 12; implicitHeight: 12; stroke: theme.textFaint; hasRect: true; rx: 3; ry: 11; rw: 18; rh: 11; rrad: 2; d: "M7 11V7a5 5 0 0 1 10 0v4" }
+                                        Text { text: "Private"; color: theme.textFaint; font.pixelSize: 12 }
+                                    }
+                                    Text { text: root.replyCountFor(root.selectedTopicId) + " replies"; color: theme.textFaint; font.pixelSize: 12 }
+                                    Text { text: root.currentTopic ? root.fmtTime(root.currentTopic.ts) : ""; color: theme.textFaint; font.pixelSize: 12 }
                                     DeliveryBadge { state: root.currentTopic ? root.currentTopic.deliveryState : "" }
                                     Item { Layout.fillWidth: true }
                                     AppButton {
@@ -922,7 +1068,7 @@ Item {
                             Card {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: opCol.implicitHeight + 56
-                                radius: Theme.radiusLg
+                                radius: theme.radiusLg
                                 ColumnLayout {
                                     id: opCol
                                     anchors.fill: parent
@@ -939,29 +1085,29 @@ Item {
                                             spacing: 1
                                             Text {
                                                 text: root.currentTopic ? (root.currentTopic.alias ? root.currentTopic.alias : (root.currentTopic.author ? ("uid·" + root.shortAddr(root.currentTopic.author)) : "Anonymous")) : ""
-                                                font.family: root.currentTopic && !root.currentTopic.alias && root.currentTopic.author ? Theme.fontMono : ""
-                                                font.weight: Font.Medium; font.pixelSize: 15; color: Theme.text
+                                                font.family: root.currentTopic && !root.currentTopic.alias && root.currentTopic.author ? theme.fontMono : ""
+                                                font.weight: Font.Medium; font.pixelSize: 15; color: theme.text
                                             }
                                             Text {
                                                 text: (root.currentTopic ? (root.currentTopic.alias ? "Alias" : (root.currentTopic.author ? "Unique ID" : "Anonymous")) : "") +
                                                       (root.currentTopic && root.fmtTime(root.currentTopic.ts) ? ("  ·  " + root.fmtTime(root.currentTopic.ts)) : "")
-                                                font.pixelSize: 12; color: Theme.textFaint
+                                                font.pixelSize: 12; color: theme.textFaint
                                             }
                                         }
                                     }
                                     Text {
                                         text: root.currentTopic ? root.currentTopic.body : ""
-                                        color: Theme.textBody; font.pixelSize: 15; wrapMode: Text.Wrap; Layout.fillWidth: true
+                                        color: theme.textBody; font.pixelSize: 15; wrapMode: Text.Wrap; Layout.fillWidth: true
                                     }
                                 }
                             }
 
-                            Text { text: "Replies"; font.family: Theme.fontSerif; font.pixelSize: 22; font.weight: Font.Medium; color: Theme.text }
+                            Text { text: "Replies"; font.family: theme.fontSerif; font.pixelSize: 22; font.weight: Font.Medium; color: theme.text }
 
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 14
-                                Text { text: "No replies yet"; color: Theme.textFaint; font.pixelSize: 13; visible: repliesModel.count === 0 }
+                                Text { text: "No replies yet"; color: theme.textFaint; font.pixelSize: 13; visible: repliesModel.count === 0 }
                                 Repeater {
                                     model: repliesModel
                                     delegate: Card {
@@ -974,8 +1120,22 @@ Item {
                                         required property string deliveryState
                                         Layout.fillWidth: true
                                         Layout.preferredHeight: replyCol.implicitHeight + 44
-                                        radius: Theme.radiusMd
-                                        color: root.isMine(replyCard.id, replyCard.author) && replyCard.deliveryState ? Qt.rgba(Theme.info.r, Theme.info.g, Theme.info.b, 0.05) : Theme.surface
+                                        radius: theme.radiusMd
+                                        color: replyCard.deliveryState === "failed" ? Qt.rgba(theme.danger.r, theme.danger.g, theme.danger.b, 0.05) :
+                                               (replyCard.deliveryState === "pending" ? Qt.rgba(theme.info.r, theme.info.g, theme.info.b, 0.05) : theme.surface)
+                                        border.color: replyCard.deliveryState === "failed" ? Qt.rgba(theme.danger.r, theme.danger.g, theme.danger.b, 0.45) :
+                                               (replyCard.deliveryState === "pending" ? Qt.rgba(theme.info.r, theme.info.g, theme.info.b, 0.35) : theme.borderStrong)
+                                        Rectangle {
+                                            visible: replyCard.deliveryState === "pending"
+                                            anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right
+                                            height: 2
+                                            gradient: Gradient {
+                                                orientation: Gradient.Horizontal
+                                                GradientStop { position: 0.0; color: Qt.rgba(theme.info.r, theme.info.g, theme.info.b, 0) }
+                                                GradientStop { position: 0.45; color: theme.info }
+                                                GradientStop { position: 1.0; color: Qt.rgba(theme.info.r, theme.info.g, theme.info.b, 0) }
+                                            }
+                                        }
                                         ColumnLayout {
                                             id: replyCol
                                             anchors.fill: parent
@@ -990,19 +1150,19 @@ Item {
                                                 }
                                                 Text {
                                                     text: replyCard.alias ? replyCard.alias : (replyCard.author ? ("uid·" + root.shortAddr(replyCard.author)) : "Anonymous")
-                                                    font.weight: Font.Medium; font.pixelSize: 14; color: Theme.text
+                                                    font.weight: Font.Medium; font.pixelSize: 14; color: theme.text
                                                 }
                                                 Rectangle {
                                                     visible: !!root.backend && replyCard.author === root.backend.myAddress
                                                     implicitWidth: youText.implicitWidth + 16; implicitHeight: 22; radius: 11
-                                                    color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.16)
-                                                    Text { id: youText; anchors.centerIn: parent; text: "You"; font.pixelSize: 11; font.weight: Font.DemiBold; color: Theme.warnText }
+                                                    color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.16)
+                                                    Text { id: youText; anchors.centerIn: parent; text: "You"; font.pixelSize: 11; font.weight: Font.DemiBold; color: theme.warnText }
                                                 }
                                                 Item { Layout.fillWidth: true }
                                                 DeliveryBadge { state: replyCard.deliveryState }
-                                                Text { text: root.fmtTime(replyCard.ts); font.pixelSize: 12; color: Theme.textFaint; visible: !replyCard.deliveryState }
+                                                Text { text: root.fmtTime(replyCard.ts); font.pixelSize: 12; color: theme.textFaint; visible: !replyCard.deliveryState }
                                             }
-                                            Text { text: replyCard.body; color: Theme.textBody; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                                            Text { text: replyCard.body; color: theme.textBody; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true }
                                         }
                                     }
                                 }
@@ -1011,14 +1171,14 @@ Item {
                             Card {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: composerCol.implicitHeight + 36
-                                radius: Theme.radiusLg
+                                radius: theme.radiusLg
                                 ColumnLayout {
                                     id: composerCol
                                     anchors.fill: parent
                                     anchors.margins: 18
                                     spacing: 12
                                     RowLayout {
-                                        Text { text: "Reply as:"; color: Theme.textFaint; font.pixelSize: 13 }
+                                        Text { text: "Reply as:"; color: theme.textFaint; font.pixelSize: 13 }
                                         AppButton {
                                             text: root.postMode === "signed" ? ("Signed — " + (backend ? backend.myLabel : "")) :
                                                   (root.postMode === "alias" ? ("Alias — " + (root.aliasText || "(set a name below)")) : "Anonymous")
@@ -1035,7 +1195,7 @@ Item {
                                     AppArea { id: replyField; Layout.fillWidth: true; Layout.preferredHeight: 70; placeholder: "Add to the discussion" }
                                     RowLayout {
                                         Layout.fillWidth: true
-                                        Text { text: "Draft stays on this device until it's sent"; color: Theme.textFaint; font.pixelSize: 12; Layout.fillWidth: true }
+                                        Text { text: "Draft stays on this device until it's sent"; color: theme.textFaint; font.pixelSize: 12; Layout.fillWidth: true }
                                         AppButton {
                                             text: "Post reply"; primary: true
                                             onClicked: {
@@ -1071,8 +1231,8 @@ Item {
                         Layout.margins: 40
                         spacing: 24
 
-                        AppButton { text: "←  All topics"; onClicked: root.goToFeed("topics") }
-                        Text { text: "New topic"; font.family: Theme.fontSerif; font.pixelSize: 42; color: Theme.text }
+                        AppButton { text: "All topics"; iconPath: "M19 12H5M12 19l-7-7 7-7"; onClicked: root.goToFeed("topics") }
+                        Text { text: "New topic"; font.family: theme.fontSerif; font.pixelSize: 42; color: theme.text }
 
                         RowLayout {
                             spacing: 40
@@ -1084,36 +1244,36 @@ Item {
 
                                 ColumnLayout {
                                     spacing: 6
-                                    Text { text: "Title"; font.pixelSize: 13; font.weight: Font.Medium; color: Theme.textSecondary }
+                                    Text { text: "Title"; font.pixelSize: 13; font.weight: Font.Medium; color: theme.textSecondary }
                                     AppField { id: newTitle; big: true; Layout.fillWidth: true; placeholder: "What do you want to talk about?" }
                                 }
                                 ColumnLayout {
                                     spacing: 6
-                                    Text { text: "Body"; font.pixelSize: 13; font.weight: Font.Medium; color: Theme.textSecondary }
+                                    Text { text: "Body"; font.pixelSize: 13; font.weight: Font.Medium; color: theme.textSecondary }
                                     AppArea { id: newBody; Layout.fillWidth: true; Layout.preferredHeight: 160; placeholder: "Give people enough context to reply well." }
                                 }
 
                                 ColumnLayout {
                                     spacing: 12
-                                    Text { text: "Post as"; font.family: Theme.fontSerif; font.pixelSize: 22; font.weight: Font.Medium; color: Theme.text }
+                                    Text { text: "Post as"; font.family: theme.fontSerif; font.pixelSize: 22; font.weight: Font.Medium; color: theme.text }
                                     RowLayout {
                                         spacing: 12
                                         Repeater {
                                             model: [
-                                                { id: "signed", title: "Unique ID", desc: "A stable pseudonymous ID. Readers can tell your posts apart and build trust over time.", icon: "" },
-                                                { id: "alias", title: "Alias", desc: "A name you choose. Not tied to any signing key.", icon: "👤" },
-                                                { id: "anonymous", title: "Anonymous", desc: "No name and no ID. Nothing ties this post to your other posts.", icon: "" }
+                                                { id: "signed", title: "Unique ID", desc: "A stable pseudonymous ID. Readers can tell your posts apart and build trust over time." },
+                                                { id: "alias", title: "Alias", desc: "A name you choose. Not tied to any signing key." },
+                                                { id: "anonymous", title: "Anonymous", desc: "No name and no ID. Nothing ties this post to your other posts." }
                                             ]
                                             delegate: Rectangle {
                                                 id: modeCard
                                                 required property var modelData
                                                 Layout.fillWidth: true
                                                 Layout.preferredHeight: modeCol.implicitHeight + 36
-                                                radius: Theme.radiusMd
+                                                radius: theme.radiusMd
                                                 property bool selected: root.postMode === modelData.id
-                                                color: selected ? Theme.navActiveBg : Theme.surface
+                                                color: selected ? theme.navActiveBg : theme.surface
                                                 border.width: selected ? 1.5 : 1
-                                                border.color: selected ? Theme.accent : Theme.borderStrong
+                                                border.color: selected ? theme.accent : theme.borderStrong
                                                 ColumnLayout {
                                                     id: modeCol
                                                     anchors.fill: parent
@@ -1129,12 +1289,12 @@ Item {
                                                         Item { Layout.fillWidth: true }
                                                         Rectangle {
                                                             width: 18; height: 18; radius: 9
-                                                            border.width: 1.5; border.color: modeCard.selected ? Theme.accent : Theme.textFaint
-                                                            Rectangle { anchors.centerIn: parent; width: 9; height: 9; radius: 4.5; color: Theme.accent; visible: modeCard.selected }
+                                                            border.width: 1.5; border.color: modeCard.selected ? theme.accent : theme.textFaint
+                                                            Rectangle { anchors.centerIn: parent; width: 9; height: 9; radius: 4.5; color: theme.accent; visible: modeCard.selected }
                                                         }
                                                     }
-                                                    Text { text: modeCard.modelData.title; font.weight: Font.DemiBold; font.pixelSize: 14; color: Theme.text }
-                                                    Text { text: modeCard.modelData.desc; font.pixelSize: 12.5; color: Theme.textTertiary; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                                                    Text { text: modeCard.modelData.title; font.weight: Font.DemiBold; font.pixelSize: 14; color: theme.text }
+                                                    Text { text: modeCard.modelData.desc; font.pixelSize: 13; color: theme.textTertiary; wrapMode: Text.Wrap; Layout.fillWidth: true }
                                                 }
                                                 MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.postMode = modeCard.modelData.id }
                                             }
@@ -1176,11 +1336,11 @@ Item {
                                 Layout.preferredWidth: 320
                                 Layout.alignment: Qt.AlignTop
                                 spacing: 14
-                                Text { text: "HOW IT WILL APPEAR"; font.pixelSize: 11; font.weight: Font.DemiBold; color: Theme.textFaint }
+                                Text { text: "HOW IT WILL APPEAR"; font.pixelSize: 11; font.weight: Font.DemiBold; color: theme.textFaint }
                                 Card {
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: previewCol.implicitHeight + 44
-                                    radius: Theme.radiusMd
+                                    radius: theme.radiusMd
                                     ColumnLayout {
                                         id: previewCol
                                         anchors.fill: parent
@@ -1197,42 +1357,42 @@ Item {
                                                 Text {
                                                     text: root.postMode === "signed" ? (backend ? backend.myLabel : "") :
                                                           (root.postMode === "alias" ? (root.aliasText || "(unnamed)") : "Anonymous")
-                                                    font.weight: Font.DemiBold; font.pixelSize: 14; color: Theme.text
+                                                    font.weight: Font.DemiBold; font.pixelSize: 14; color: theme.text
                                                 }
                                                 Text {
                                                     text: (root.postMode === "signed" ? "Unique ID" : (root.postMode === "alias" ? "Alias" : "No identity")) + " · just now"
-                                                    font.pixelSize: 12; color: Theme.textFaint
+                                                    font.pixelSize: 12; color: theme.textFaint
                                                 }
                                             }
                                         }
                                         Text {
                                             text: newTitle.text.length > 0 ? newTitle.text : "Your title appears here"
-                                            font.family: Theme.fontSerif; font.pixelSize: 20; font.weight: Font.Medium; color: Theme.text
+                                            font.family: theme.fontSerif; font.pixelSize: 20; font.weight: Font.Medium; color: theme.text
                                             wrapMode: Text.Wrap; Layout.fillWidth: true
                                         }
                                         Text {
                                             text: "Your first lines show in the topic list, next to this identity."
-                                            font.pixelSize: 13; color: Theme.textTertiary; wrapMode: Text.Wrap; Layout.fillWidth: true
+                                            font.pixelSize: 13; color: theme.textTertiary; wrapMode: Text.Wrap; Layout.fillWidth: true
                                         }
                                     }
                                 }
                                 Rectangle {
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: linkCol.implicitHeight + 28
-                                    radius: Theme.radiusMd
-                                    color: Theme.surface
-                                    border.width: 1; border.color: Theme.border
+                                    radius: theme.radiusMd
+                                    color: theme.surface
+                                    border.width: 1; border.color: theme.border
                                     ColumnLayout {
                                         id: linkCol
                                         anchors.fill: parent
                                         anchors.margins: 16
                                         spacing: 4
-                                        Text { text: "Who can link this post"; font.pixelSize: 13; font.weight: Font.DemiBold; color: Theme.textSecondary }
+                                        Text { text: "Who can link this post"; font.pixelSize: 13; font.weight: Font.DemiBold; color: theme.textSecondary }
                                         Text {
                                             text: root.postMode === "anonymous" ? "Nobody. This post carries no identity, so it can't be linked to your other posts or to you." :
                                                   (root.postMode === "alias" ? "Anyone who recognizes this alias. It's not cryptographically tied to your signed account." :
                                                   "Anyone — this is your persistent signed identity, stable across every topic.")
-                                            font.pixelSize: 13; color: Theme.textTertiary; wrapMode: Text.Wrap; Layout.fillWidth: true
+                                            font.pixelSize: 13; color: theme.textTertiary; wrapMode: Text.Wrap; Layout.fillWidth: true
                                         }
                                     }
                                 }
@@ -1261,14 +1421,14 @@ Item {
 
                         ColumnLayout {
                             spacing: 8
-                            Text { text: "Identities"; font.family: Theme.fontSerif; font.pixelSize: 42; color: Theme.text }
+                            Text { text: "Identities"; font.family: theme.fontSerif; font.pixelSize: 42; color: theme.text }
                             Text {
                                 text: "Accounts you can post from. Each one is separate, and nothing connects them unless you choose to."
-                                color: Theme.textTertiary; wrapMode: Text.Wrap; Layout.maximumWidth: 560
+                                color: theme.textTertiary; wrapMode: Text.Wrap; Layout.maximumWidth: 560
                             }
                         }
 
-                        Text { visible: root.lastError.length > 0; text: root.lastError; color: Theme.danger; font.pixelSize: 13 }
+                        Text { visible: root.lastError.length > 0; text: root.lastError; color: theme.danger; font.pixelSize: 13 }
 
                         GridLayout {
                             Layout.fillWidth: true
@@ -1285,10 +1445,10 @@ Item {
                                     property bool active: !!root.backend && keyId === root.backend.myAddress
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: accCol.implicitHeight + 48
-                                    radius: Theme.radiusLg
-                                    color: active ? Theme.surfaceRaised : Theme.surface
+                                    radius: theme.radiusLg
+                                    color: active ? theme.surfaceRaised : theme.surface
                                     border.width: active ? 1.5 : 1
-                                    border.color: active ? Theme.accent : Theme.borderStrong
+                                    border.color: active ? theme.accent : theme.borderStrong
                                     ColumnLayout {
                                         id: accCol
                                         anchors.fill: parent
@@ -1300,15 +1460,15 @@ Item {
                                             ColumnLayout {
                                                 Layout.fillWidth: true
                                                 spacing: 1
-                                                Text { text: accCard.label; font.family: Theme.fontSerif; font.pixelSize: 20; font.weight: Font.Medium; color: Theme.text; elide: Text.ElideRight }
-                                                Text { text: "uid·" + root.shortAddr(accCard.keyId); font.family: Theme.fontMono; font.pixelSize: 12; color: Theme.textFaint }
+                                                Text { text: accCard.label; font.family: theme.fontSerif; font.pixelSize: 20; font.weight: Font.Medium; color: theme.text; elide: Text.ElideRight }
+                                                Text { text: "uid·" + root.shortAddr(accCard.keyId); font.family: theme.fontMono; font.pixelSize: 12; color: theme.textFaint }
                                             }
                                         }
                                         Rectangle {
                                             visible: accCard.active
                                             implicitWidth: activeText.implicitWidth + 20; implicitHeight: 24; radius: 12
-                                            color: Qt.rgba(Theme.success.r, Theme.success.g, Theme.success.b, 0.14)
-                                            Text { id: activeText; anchors.centerIn: parent; text: "Active"; font.pixelSize: 12; font.weight: Font.DemiBold; color: Theme.success }
+                                            color: Qt.rgba(theme.success.r, theme.success.g, theme.success.b, 0.14)
+                                            Text { id: activeText; anchors.centerIn: parent; text: "Active"; font.pixelSize: 12; font.weight: Font.DemiBold; color: theme.success }
                                         }
                                         RowLayout {
                                             Layout.fillWidth: true
@@ -1334,22 +1494,39 @@ Item {
                                 }
                             }
 
-                            Rectangle {
+                            Item {
+                                id: addAccountTile
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 180
-                                radius: Theme.radiusLg
-                                color: "transparent"
-                                border.width: 1.5
-                                border.color: Theme.borderStronger
-                                Component.onCompleted: {} // dashed look not natively supported; solid is close enough
+                                Shape {
+                                    anchors.fill: parent
+                                    preferredRendererType: Shape.CurveRenderer
+                                    ShapePath {
+                                        strokeWidth: 1.5
+                                        strokeColor: theme.borderStronger
+                                        strokeStyle: ShapePath.DashLine
+                                        dashPattern: [3, 3]
+                                        fillColor: "transparent"
+                                        capStyle: ShapePath.RoundCap
+                                        PathSvg {
+                                            property real r: theme.radiusLg
+                                            property real w: addAccountTile.width
+                                            property real h: addAccountTile.height
+                                            path: "M " + r + ",0 H " + (w - r) + " A " + r + " " + r + " 0 0 1 " + w + "," + r +
+                                                  " V " + (h - r) + " A " + r + " " + r + " 0 0 1 " + (w - r) + "," + h +
+                                                  " H " + r + " A " + r + " " + r + " 0 0 1 0," + (h - r) +
+                                                  " V " + r + " A " + r + " " + r + " 0 0 1 " + r + ",0 Z"
+                                        }
+                                    }
+                                }
                                 ColumnLayout {
                                     anchors.centerIn: parent
                                     spacing: 10
-                                    Text { text: "➕"; font.pixelSize: 22; Layout.alignment: Qt.AlignHCenter }
-                                    Text { text: "Add account"; font.weight: Font.Medium; color: Theme.textSecondary; Layout.alignment: Qt.AlignHCenter }
+                                    Icon { Layout.alignment: Qt.AlignHCenter; implicitWidth: 20; implicitHeight: 20; stroke: theme.textSecondary; d: "M12 5v14M5 12h14" }
+                                    Text { text: "Add account"; font.weight: Font.Medium; color: theme.textSecondary; Layout.alignment: Qt.AlignHCenter }
                                     Text {
                                         text: "A separate account with its own ID"
-                                        font.pixelSize: 12; color: Theme.textFaint
+                                        font.pixelSize: 12; color: theme.textFaint
                                         wrapMode: Text.Wrap; Layout.maximumWidth: 180
                                         horizontalAlignment: Text.AlignHCenter
                                         Layout.alignment: Qt.AlignHCenter
@@ -1359,21 +1536,26 @@ Item {
                             }
                         }
 
-                        AppButton { text: "🔑  Share my encryption key"; onClicked: root.activeModal = "sharekey" }
+                        AppButton {
+                            text: "Share my encryption key"
+                            onClicked: root.activeModal = "sharekey"
+                            iconPath: "M7 11V7a5 5 0 0 1 10 0v4"
+                            iconHasRect: true
+                        }
 
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 14
-                            Text { text: "Used in topics"; font.family: Theme.fontSerif; font.pixelSize: 24; font.weight: Font.Medium; color: Theme.text }
+                            Text { text: "Used in topics"; font.family: theme.fontSerif; font.pixelSize: 24; font.weight: Font.Medium; color: theme.text }
                             Card {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: usedList.count === 0 ? 70 : (usedList.count * 58)
-                                radius: Theme.radiusMd
+                                radius: theme.radiusMd
                                 Text {
                                     anchors.centerIn: parent
                                     visible: usedRepeater.count === 0
                                     text: "Nothing yet"
-                                    color: Theme.textFaint
+                                    color: theme.textFaint
                                 }
                                 ColumnLayout {
                                     id: usedList
@@ -1394,16 +1576,16 @@ Item {
                                             visible: !placeholder && root.isMine(topicId, author)
                                             Layout.fillWidth: true
                                             Layout.preferredHeight: visible ? 58 : 0
-                                            color: usedMa.containsMouse ? Theme.hover : "transparent"
-                                            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.border; visible: usedRow.visible }
+                                            color: usedMa.containsMouse ? theme.hover : "transparent"
+                                            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: theme.border; visible: usedRow.visible }
                                             RowLayout {
                                                 anchors.fill: parent
                                                 anchors.margins: 14
                                                 spacing: 14
                                                 visible: usedRow.visible
                                                 IdentityGlyph { seed: usedRow.alias || usedRow.author || "?"; size: 32 }
-                                                Text { text: usedRow.title || "(untitled)"; font.family: Theme.fontSerif; font.pixelSize: 15; color: Theme.text; elide: Text.ElideRight; Layout.fillWidth: true }
-                                                Text { text: root.fmtTime(usedRow.ts); font.pixelSize: 12; color: Theme.textFaint }
+                                                Text { text: usedRow.title || "(untitled)"; font.family: theme.fontSerif; font.pixelSize: 15; color: theme.text; elide: Text.ElideRight; Layout.fillWidth: true }
+                                                Text { text: root.fmtTime(usedRow.ts); font.pixelSize: 12; color: theme.textFaint }
                                             }
                                             MouseArea {
                                                 id: usedMa
@@ -1436,23 +1618,27 @@ Item {
         z: 101
         width: 400
         height: col.implicitHeight + 32
-        radius: Theme.radiusLg
-        color: Theme.surfaceRaised
-        border.width: 1; border.color: Theme.borderStrong
+        radius: theme.radiusLg
+        color: theme.surfaceRaised
+        border.width: 1; border.color: theme.borderStrong
         ColumnLayout {
             id: col
             anchors.fill: parent
             anchors.margins: 20
             spacing: 10
-            Text { text: "🔒  New private topic"; font.pixelSize: 16; font.weight: Font.DemiBold; color: Theme.text }
+            RowLayout {
+                spacing: 8
+                Icon { implicitWidth: 18; implicitHeight: 18; stroke: theme.text; hasRect: true; rx: 3; ry: 11; rw: 18; rh: 11; rrad: 2; d: "M7 11V7a5 5 0 0 1 10 0v4" }
+                Text { text: "New private topic"; font.pixelSize: 16; font.weight: Font.DemiBold; color: theme.text }
+            }
             Text {
                 text: "Only the members whose encryption keys you paste below (plus you) will be able to read this topic."
-                font.pixelSize: 13; color: Theme.textTertiary; wrapMode: Text.Wrap; Layout.fillWidth: true
+                font.pixelSize: 13; color: theme.textTertiary; wrapMode: Text.Wrap; Layout.fillWidth: true
             }
             AppField { id: ptTitle; Layout.fillWidth: true; placeholder: "Topic title…" }
             AppArea { id: ptBody; Layout.fillWidth: true; Layout.preferredHeight: 56; placeholder: "Opening message (optional)…" }
             AppArea { id: ptMembers; Layout.fillWidth: true; Layout.preferredHeight: 64; placeholder: "Member encryption keys, one per line…" }
-            Text { id: ptError; color: Theme.danger; font.pixelSize: 12; visible: text.length > 0; wrapMode: Text.Wrap; Layout.fillWidth: true }
+            Text { id: ptError; color: theme.danger; font.pixelSize: 12; visible: text.length > 0; wrapMode: Text.Wrap; Layout.fillWidth: true }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
                 spacing: 8
@@ -1480,21 +1666,25 @@ Item {
         z: 101
         width: 380
         height: inviteCol.implicitHeight + 32
-        radius: Theme.radiusLg
-        color: Theme.surfaceRaised
-        border.width: 1; border.color: Theme.borderStrong
+        radius: theme.radiusLg
+        color: theme.surfaceRaised
+        border.width: 1; border.color: theme.borderStrong
         ColumnLayout {
             id: inviteCol
             anchors.fill: parent
             anchors.margins: 20
             spacing: 10
-            Text { text: "✉️  Invite to private topic"; font.pixelSize: 16; font.weight: Font.DemiBold; color: Theme.text }
+            RowLayout {
+                spacing: 8
+                Icon { implicitWidth: 18; implicitHeight: 18; stroke: theme.text; d: "M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M22 6l-10 7L2 6" }
+                Text { text: "Invite to private topic"; font.pixelSize: 16; font.weight: Font.DemiBold; color: theme.text }
+            }
             Text {
                 text: "Paste the new member's encryption key (not their signing address)."
-                font.pixelSize: 13; color: Theme.textTertiary; wrapMode: Text.Wrap; Layout.fillWidth: true
+                font.pixelSize: 13; color: theme.textTertiary; wrapMode: Text.Wrap; Layout.fillWidth: true
             }
             AppField { id: inviteKey; Layout.fillWidth: true; placeholder: "Member encryption key…" }
-            Text { id: inviteError; color: Theme.danger; font.pixelSize: 12; visible: text.length > 0; wrapMode: Text.Wrap; Layout.fillWidth: true }
+            Text { id: inviteError; color: theme.danger; font.pixelSize: 12; visible: text.length > 0; wrapMode: Text.Wrap; Layout.fillWidth: true }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
                 spacing: 8
@@ -1519,18 +1709,22 @@ Item {
         z: 101
         width: 400
         height: shareCol.implicitHeight + 32
-        radius: Theme.radiusLg
-        color: Theme.surfaceRaised
-        border.width: 1; border.color: Theme.borderStrong
+        radius: theme.radiusLg
+        color: theme.surfaceRaised
+        border.width: 1; border.color: theme.borderStrong
         ColumnLayout {
             id: shareCol
             anchors.fill: parent
             anchors.margins: 20
             spacing: 10
-            Text { text: "🔑  Your encryption key"; font.pixelSize: 16; font.weight: Font.DemiBold; color: Theme.text }
+            RowLayout {
+                spacing: 8
+                Icon { implicitWidth: 18; implicitHeight: 18; stroke: theme.text; hasRect: true; rx: 3; ry: 11; rw: 18; rh: 11; rrad: 2; d: "M7 11V7a5 5 0 0 1 10 0v4" }
+                Text { text: "Your encryption key"; font.pixelSize: 16; font.weight: Font.DemiBold; color: theme.text }
+            }
             Text {
                 text: "Share this with someone (out of band) to let them invite you to a private topic."
-                font.pixelSize: 13; color: Theme.textTertiary; wrapMode: Text.Wrap; Layout.fillWidth: true
+                font.pixelSize: 13; color: theme.textTertiary; wrapMode: Text.Wrap; Layout.fillWidth: true
             }
             AppField { Layout.fillWidth: true; text: backend ? backend.myEncPublicKey : "" }
             RowLayout {
@@ -1547,16 +1741,16 @@ Item {
         z: 101
         width: 360
         height: newAccCol.implicitHeight + 32
-        radius: Theme.radiusLg
-        color: Theme.surfaceRaised
-        border.width: 1; border.color: Theme.borderStrong
+        radius: theme.radiusLg
+        color: theme.surfaceRaised
+        border.width: 1; border.color: theme.borderStrong
         ColumnLayout {
             id: newAccCol
             anchors.fill: parent
             anchors.margins: 20
             spacing: 10
-            Text { text: "New account"; font.pixelSize: 16; font.weight: Font.DemiBold; color: Theme.text }
-            Text { text: "Mints a new signing key and switches to it."; font.pixelSize: 13; color: Theme.textTertiary; wrapMode: Text.Wrap; Layout.fillWidth: true }
+            Text { text: "New account"; font.pixelSize: 16; font.weight: Font.DemiBold; color: theme.text }
+            Text { text: "Mints a new signing key and switches to it."; font.pixelSize: 13; color: theme.textTertiary; wrapMode: Text.Wrap; Layout.fillWidth: true }
             AppField { id: newAccName; Layout.fillWidth: true; placeholder: "Name (optional)" }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
@@ -1581,22 +1775,22 @@ Item {
         z: 101
         width: 360
         height: renameCol.implicitHeight + 32
-        radius: Theme.radiusLg
-        color: Theme.surfaceRaised
-        border.width: 1; border.color: Theme.borderStrong
+        radius: theme.radiusLg
+        color: theme.surfaceRaised
+        border.width: 1; border.color: theme.borderStrong
         ColumnLayout {
             id: renameCol
             anchors.fill: parent
             anchors.margins: 20
             spacing: 10
-            Text { text: "Rename account"; font.pixelSize: 16; font.weight: Font.DemiBold; color: Theme.text }
+            Text { text: "Rename account"; font.pixelSize: 16; font.weight: Font.DemiBold; color: theme.text }
             AppField {
                 id: renameInput
                 Layout.fillWidth: true
                 placeholder: "Account name"
                 text: root.activeModal === "renameaccount" ? (backend ? backend.myLabel : "") : ""
             }
-            Text { id: renameError; color: Theme.danger; font.pixelSize: 12; visible: text.length > 0 }
+            Text { id: renameError; color: theme.danger; font.pixelSize: 12; visible: text.length > 0 }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
                 spacing: 8

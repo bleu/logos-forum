@@ -187,6 +187,33 @@ itself, see README's "What's missing" and issue
       environment-limitation note (Docker-on-macOS couldn't compile nwaku in
       ~47min) is separately resolved: native Nix on the host's own hardware
       gets through the full build in well under an hour.
+
+      **Update, narrowed to a specific root cause:** a later session ran three
+      concurrent `nix run .` instances (distinct `--user-dir`s, so three
+      genuinely separate `keystore_signer` identities) and attempted a
+      private-topic send between them. Peer connectivity itself is no longer
+      the blocker — `Relay peer connections` showed 40-54 live connections per
+      instance — but every send still failed: `Failed to send message ...
+      error="Unable to send within the delivery window"`. The actual cause,
+      found in `delivery_module`'s own logs: `rln_module` tries a sponsored
+      "allocator" grant first (`discovery: no allocator yet (N peers);
+      probing again in 60s`, repeating for the entire session, never
+      resolving), then falls back to self-funded RLN registration — which
+      needs the auto-generated `rln_lez_module` wallet to hold `187800000`
+      native units, and it `holds 0`. The `logos.test` network preset
+      *mandates* RLN relay (confirmed in `delivery_module`'s own config
+      builder: `err("network preset mandates RLN relay: cannot relay with
+      rln-relay disabled")`), so there is no way to send without a funded
+      membership on this preset. Checked Logos's own docs
+      (<https://docs.logos.co/lez/rln/register-rln-membership-from-basecamp>):
+      their troubleshooting section states outright that "the RLN Membership
+      app... registers through a faucet that the current RLN modules no
+      longer have. It can't complete on the current testnet." So this is
+      Logos's own acknowledged gap between the current RLN module version and
+      the testnet's funding path, not an environment or application issue.
+      Nothing found, searched, or documented (including a separate
+      `lez-faucet` Basecamp app, whose payout is far short of the amount
+      required anyway) offers a working funding path today.
 - [~] Basecamp GUI loadable with local build instructions — `nix build .#lgx`
       produces a correctly-structured portable module artifact (verified by
       extracting it: `manifest.json` with the right name/dependencies/hashes,
@@ -239,6 +266,23 @@ unclickable — fixed by giving that modal a fixed height. This is genuine
 end-to-end verification of the UI/backend contract on a real build, not a
 browser-only simulation.
 
+A later session, updating the UI to a refreshed design pass (vector line
+icons via `QtQuick.Shapes` in place of emoji, delivery-state tinting on
+reply cards, matching network-status/add-account chrome), found and fixed
+three more real bugs the same way, each caught by actually running the
+built app rather than just reading the QML: (1) `id: Theme` — QML ids
+cannot start uppercase, which failed the whole view's parse and was the
+direct cause of the host's "Failed to load UI plugin" fallback screen; (2)
+`font.pixelSize: 12.5` — the property requires an int; (3) the sidebar
+`ColumnLayout` lacked `Layout.fillWidth: false` — since a *nested* Layout
+type defaults `fillWidth` to `true` (unlike a plain `Item`), it silently
+consumed the entire window width, squeezing the main content pane
+(`implicitWidth: 0` on its `Flickable` pages) to nothing — visually
+indistinguishable from "clicking nav items does nothing" until diagnosed.
+Also found: `AppField`/`AppArea` (`TextInput`/`TextEdit`) never set
+`selectByMouse` (defaults `false` for the bare QtQuick types), so no text in
+the app could be mouse-selected or copied — fixed by setting it explicitly.
+
 ### Reliability
 
 Posts are written to the local store and queued for broadcast whether or not
@@ -259,11 +303,30 @@ second `nix run .` instance with a distinct `--user-dir` to test this — found
 that `--user-dir` isolates the keystore/signing identity (confirmed: a
 genuinely different account key was minted) but *not* this module's own
 local document store, which still resolved to the shared default
-`AppDataLocation` path for both instances. A real cross-instance test needs
-either a harness fix (route this module's `identityDir()` through the same
-per-instance directory keystore_signer already uses) or two separate
-machines — and is additionally blocked on peer connectivity itself (see
-issue #8) being at zero regardless.
+`AppDataLocation` path for both instances.
+
+**Confirmed directly, a later session:** with three concurrent instances
+(`--user-dir`s `1`/`2`/`3`), `lsof` on each running `logos_forum` `ui-host`
+process showed all three with the identical `cloud_data.sqlite3` open (same
+inode). This is the host app's `ViewModuleHost`/`ui-host` not plumbing
+`--user-dir` through to the view module's backend plugin the way it does for
+regular `logos_core_load_module`-loaded modules (`logos_core_set_persistence_base_path`
+only covers the latter) — a gap in the shared host-app harness
+(`logos-standalone-app`/`ViewModuleHost.cpp`), not in this repo's code. A real
+cross-instance network test needs either a harness fix there or two separate
+machines; it's additionally blocked on RLN membership funding regardless (see
+the Testnet 0.4 entry in the Success Criteria Checklist above).
+
+The silver lining: since all instances share one local store, the private-topic
+*application* logic was verified without needing a working network at all —
+a private topic created in one instance, inviting the other two accounts'
+encryption keys, was inspected directly in `cloud_data.sqlite3`
+(`documents` table): `"private":true`, `title`/`body` are base64 ciphertext
+(not the plaintext typed when creating the topic), and `wraps` holds one
+sealed-key entry per invited member, next to an unrelated public topic in
+the same table whose `title`/`body` are plain readable text. Confirms the
+encryption/sealing path is correct and selective, independent of the
+still-unresolved network-delivery question above.
 
 ### Performance
 
