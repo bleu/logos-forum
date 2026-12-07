@@ -122,6 +122,56 @@ private-topic encryption/decryption, since the shared store means the
 ciphertext is already present locally for every instance) against genuinely
 different signing/encryption keys in the same window.
 
+### Loading in a real Basecamp install
+
+Verified step by step, including the one non-obvious gotcha:
+
+```sh
+# 1. Build this module's installable package
+nix build .#lgx -L
+
+# 2. Build Basecamp itself (heavy, from-source — comparable to the nix run
+#    compile above; only needed once)
+nix build github:logos-co/logos-basecamp#app -o result-basecamp -L
+
+# 3. Install this module into a Basecamp data directory via lgpm (the same
+#    package-manager CLI Basecamp's own UI uses — find it under
+#    logos-package-manager-cli in your Nix store, or build it directly:
+#    nix build github:logos-co/logos-package-manager#cli)
+lgpm --modules-dir <user-dir>/modules --ui-plugins-dir <user-dir>/plugins \
+  install --file result/logos-logos_forum-module.lgx
+```
+
+**At this point Basecamp will show "Missing Dependencies" when you try to
+open Forum** — unlike `nix run .` (which bakes a merged dependency set in
+at build time), real Basecamp resolves dependencies purely from what's
+installed in its own `modules/` directory at runtime. Install each one the
+same way, one `nix build <flake>#<name>-lgx` + `lgpm install` per module
+(the dialog names them one layer at a time, as each prior layer resolves):
+
+```sh
+nix build github:logos-co/logos-delivery-module/v0.4.0#lgx -o result-delivery
+nix build github:jzaki/keystore-signer-module#lgx -o result-keystore
+nix build github:logos-co/logos-delivery-module/v0.4.0#rln_module-lgx -o result-rln
+nix build github:logos-co/logos-delivery-module/v0.4.0#rln_lez_module-lgx -o result-rln-lez
+nix build github:logos-co/logos-delivery-module/v0.4.0#membership_allocation_client_module-lgx -o result-mac
+# lgpm install --file <each .lgx above> the same way as step 3
+```
+
+`storage_module` is the one dependency you *don't* need to install
+separately — Basecamp ships it as one of its own bundled core modules.
+
+```sh
+# 4. Launch Basecamp against that same data directory
+result-basecamp/bin/LogosBasecamp --user-dir <user-dir>
+```
+
+Once all five dependencies are installed alongside `logos_forum`, searching
+"Forum" in Basecamp opens it directly — confirmed working end to end.
+Alternatively, once published to a module catalog (see below), Basecamp's
+own package manager UI can install everything through Settings →
+Repositories instead of the manual `lgpm` steps above.
+
 ## Deployment / addresses
 
 This app has **no on-chain program/contract addresses** — it's pure
