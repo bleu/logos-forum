@@ -7,7 +7,7 @@
   "category": "social",
   "description": "Logos Forum App. Post signed, aliased, or fully anonymous topics/replies over the Logos network. Topics and replies persist locally and are restored on restart.",
   "main": "logos_forum_plugin",
-  "icon": null,
+  "icon": "icon.png",
   "view": "qml/Main.qml",
   "dependencies": [
     "delivery_module",
