@@ -109,12 +109,42 @@ all of this is live against the real backend and local store, not a mock.
 
 The binary accepts `--user-dir <path>` to isolate keystore/signing identity
 per instance (useful for having two different accounts open at once on one
-machine). **Known limitation:** this currently isolates the signing identity
-but *not* this module's own local document store (see "What's missing"
-below) — so two instances on the same machine will show the same locally-
-cached topics/replies regardless of `--user-dir`. It's still useful for
-testing multi-account UI flows (switch, rename, delete) against two genuinely
-different signing keys in the same window.
+machine). **Known limitation, confirmed via `lsof`:** this isolates the
+signing/encryption identity (genuinely different `keystore_signer` keys per
+instance) but *not* this module's own local document store — three
+concurrent instances were observed with the identical `cloud_data.sqlite3`
+file open (same inode). This is a gap in the host app's `ViewModuleHost`
+(it doesn't route `--user-dir` through to a view module's own backend
+plugin the way it does for regular `logos_core_load_module`-loaded modules),
+not something in this repo's code — see "What's missing" below. It's still
+useful for testing multi-account UI flows (switch, rename, delete, and even
+private-topic encryption/decryption, since the shared store means the
+ciphertext is already present locally for every instance) against genuinely
+different signing/encryption keys in the same window.
+
+## Deployment / addresses
+
+This app has **no on-chain program/contract addresses** — it's pure
+peer-to-peer messaging over `delivery_module` (Waku pub/sub), with no smart
+contract deployed by this repo. The closest analogous identifiers are its
+content topics, which any Logos Delivery node subscribing to them can read:
+
+- `/logos-forum/1/topics/proto` — new topics
+- `/logos-forum/1/replies/proto` — replies to any topic
+
+(`kAppName = "logos-forum"`, version `1`, per `src/logos_forum_backend.cpp`;
+format is LIP-23's `/<app-name>/<version>/<collection>/proto`, built by
+`cloud_data_core::sync_engine::contentTopicForDoc`.) Both are unbucketed by
+design — every post in the forum arrives on one of these two topics, rather
+than fragmenting into many narrow per-document topics (see FURPS.md's
+Performance section for why).
+
+Separately, the `rln_lez_module` wallet address auto-generated for RLN
+membership registration (visible in that module's logs on first run) is a
+real on-chain-adjacent identifier, but it's infrastructure plumbing for
+anti-spam rate-limiting, not a deployment artifact of this app — see
+FURPS.md's Testnet 0.4 entry for what it's for and why registration
+currently can't complete on `logos.test`.
 
 ## What's missing / known gaps
 
@@ -126,35 +156,39 @@ plaintext, for a private topic; see [`FURPS.md`](FURPS.md#private-topics-beyond-
 
 Not yet done, in rough priority order:
 
-1. **Real peer-to-peer delivery between separate installs is unverified.**
-   Two problems compound here, neither of which is this app's own bug:
-   - The `logos.test` staging fleet currently shows `0` peer connections for
-     this node (`discv5` discovery finds nothing) — tracked as a likely
-     upstream fleet issue in
-     [#8](https://github.com/bleu/logos-forum/issues/8), with sourced
-     evidence from Logos's own roadmap.
-   - This dev harness's `--user-dir` isolates the keystore but not this
-     module's own local CRDT store, so two local instances currently share
-     one SQLite file — a real cross-install test needs either a harness fix
-     or two genuinely separate machines.
-2. **Delivery-state indicators (pending/propagated/sent/failed) are logged,
-   not shown in the UI.** The earlier WebView UI surfaced these as badges;
-   the native QML rewrite does not yet. Small, contained fix.
-3. **Orphaned-reply recovery ("reconstruct a topic from its title") is not
+1. **Real peer-to-peer delivery between separate installs doesn't complete.**
+   Peer connectivity itself is no longer the blocker (40-54 live relay
+   connections observed) — the actual cause, confirmed against Logos's own
+   docs, is that RLN membership registration can't finish on `logos.test`:
+   the auto-generated fee-paying wallet holds `0` test tokens, no sponsored
+   "allocator" grant is being handed out either, and Logos's own
+   troubleshooting docs state the faucet path for this "can't complete on
+   the current testnet." See FURPS.md's Testnet 0.4 entry for the full
+   trace and citations. Not something fixable in this repo.
+2. **Orphaned-reply recovery ("reconstruct a topic from its title") is not
    implemented in the native UI.** The backend slot (`reconstructTopic`)
    still exists and works; there's no UI hook for it yet.
-4. **Basecamp packaging is built but not load-tested in a real Basecamp
-   install** — this environment doesn't have one (building Basecamp itself
-   is a comparably heavy from-source compile). `.lgx` structure has been
-   verified by extracting it.
-5. **Not published to a Logos module catalog.**
-6. **No automated test suite yet** (neither the fork nor this project has
+3. **Not published to a Logos module catalog.**
+4. **No automated test suite yet** (neither the fork nor this project has
    one). Candidates: C++ unit tests for `private_topic_crypto` (pure
    functions, fast, no `nix run` needed), and Qt Quick Test for the QML UI's
    own logic.
-7. **Standalone website** (a separate, non-Basecamp frontend) — scoped in
+5. **Basecamp packaging builds, installs, and is recognized by the real
+   package manager — confirmed; final visual render inside the GUI is
+   not.** Built the real `logos-co/logos-basecamp` from source, installed
+   this module into it via `lgpm` (the actual package-manager CLI), and
+   confirmed via `lgpm list` against that install that it's recognized
+   correctly (`logos_forum 0.1.0 ui_qml social`); launched the real
+   `LogosBasecamp` binary against that install and it started cleanly with
+   its GUI window created. What's *not* independently confirmed: that the
+   Logos Forum tile actually renders/functions once opened — this
+   environment has no screen-recording/accessibility access to check the
+   live window. See [`FURPS.md`](FURPS.md) for the full trace, including a
+   real bug this caught and fixed (`metadata.json` was missing the
+   required 256x256 icon, which made packaging fail outright).
+6. **Standalone website** (a separate, non-Basecamp frontend) — scoped in
    [#10](https://github.com/bleu/logos-forum/issues/10), not started.
-8. **No demo video yet.**
+7. **No demo video yet** (script drafted at [`DEMO_SCRIPT.md`](DEMO_SCRIPT.md)).
 
 ## Roadmap
 

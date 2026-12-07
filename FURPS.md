@@ -214,16 +214,58 @@ itself, see README's "What's missing" and issue
       Nothing found, searched, or documented (including a separate
       `lez-faucet` Basecamp app, whose payout is far short of the amount
       required anyway) offers a working funding path today.
-- [~] Basecamp GUI loadable with local build instructions — `nix build .#lgx`
-      produces a correctly-structured portable module artifact (verified by
-      extracting it: `manifest.json` with the right name/dependencies/hashes,
-      a platform variant containing `logos_forum_plugin.so` + `qml/Main.qml`
-      (native QML, no vendored dependency binaries — Basecamp supplies
-      `delivery_module`/`storage_module`/`keystore_signer` separately). What's
-      unverified is actually loading this artifact into a real Basecamp
-      install, which this environment doesn't have (building Basecamp itself
-      is a comparably heavy from-source compile to the nwaku issue above).
-- [ ] Served pre-built in a Logos module catalog — not yet done.
+- [~] Basecamp GUI loadable with local build instructions — a later session
+      built the real `logos-co/logos-basecamp` from source (`nix build
+      github:logos-co/logos-basecamp#app`, a comparably heavy compile to
+      the nwaku one above — completed clean, no errors) and tested the
+      actual install path end to end:
+      1. `nix build .#install` initially **failed** — `metadata.json` had
+         `"icon": null`, and `ui_qml` packages require a 256x256 PNG per
+         the package spec (`logos-package/docs/spec.md#icon-contract`).
+         Fixed by adding `icon.png` (the app's own two-circle logo mark)
+         and pointing `metadata.json` at it; the build then passed.
+      2. Built `.lgx` (`nix build .#lgx`) and installed it via `lgpm`
+         (the real package-manager CLI Basecamp itself uses) into a fresh
+         Basecamp `--user-dir`: `lgpm --modules-dir <dir>/modules
+         --ui-plugins-dir <dir>/plugins install --file
+         logos-logos_forum-module.lgx` — succeeded.
+      3. **Confirmed via `lgpm list`** (querying that same user-dir):
+         `logos_forum  0.1.0  ui_qml  social` — the package manager itself
+         recognizes the installed module with the correct type/category.
+      4. Launched the real `LogosBasecamp` binary against that user-dir —
+         it started cleanly, loaded its own 6 core modules, and logged
+         `MainContainer created` (the actual GUI window, not just backend
+         services).
+      **Not independently confirmed**: that the Logos Forum tile actually
+      renders/functions once opened inside that window — this session has
+      no Screen Recording or Accessibility permission to inspect the live
+      GUI, and this wasn't verified via a different channel (e.g. the QML
+      debug inspector Basecamp also exposes on port 3768, same as the
+      standalone harness). So: package-manager-level installation and
+      recognition is solidly confirmed; final-mile visual confirmation
+      needs someone to actually look at the window, or a future session
+      with the right local permissions.
+      Also found: `.#lgx-portable` (the fully self-contained variant
+      meant for real distribution) builds fine, but this machine's `lgpm`
+      refused it — "no variant matching this platform... tried
+      [darwin-arm64-dev, darwin-aarch64-dev], package provides
+      [darwin-arm64]" — it expects a `-dev`-suffixed variant name that only
+      the non-portable `.lgx` produces. Worth a closer look before relying
+      on the portable artifact for a real multi-machine distribution test;
+      the plain `.lgx` install above sidesteps it since everything was on
+      one machine anyway.
+- [ ] Served pre-built in a Logos module catalog — not yet done. Researched
+      the mechanism: `logos-co/logos-modules-release-base` is a fork-me
+      template with release automation (`add-module.sh` registers this repo
+      as a submodule and generates a per-module GitHub Actions release
+      workflow that builds, signs-if-configured, and publishes `.lgx`
+      releases plus an `index.json` clients read); the resulting
+      `logos-repo.json` raw URL is what gets added to Basecamp's package
+      manager. Two paths: fork it ourselves (fast, fully in our control) or
+      PR this module into the shared `logos-co/logos-modules-v2` catalog
+      (more official, needs maintainer review/merge). Needs a decision on
+      which before executing — not done unilaterally since it means
+      creating/publishing a new public repository.
 - [x] CI green on default branch — [nix build on push/PR](https://github.com/bleu/logos-forum/actions), passing.
 - [ ] Narrated video demo — not yet recorded.
 
