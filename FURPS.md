@@ -254,18 +254,36 @@ itself, see README's "What's missing" and issue
       on the portable artifact for a real multi-machine distribution test;
       the plain `.lgx` install above sidesteps it since everything was on
       one machine anyway.
-- [ ] Served pre-built in a Logos module catalog — not yet done. Researched
-      the mechanism: `logos-co/logos-modules-release-base` is a fork-me
-      template with release automation (`add-module.sh` registers this repo
-      as a submodule and generates a per-module GitHub Actions release
-      workflow that builds, signs-if-configured, and publishes `.lgx`
-      releases plus an `index.json` clients read); the resulting
-      `logos-repo.json` raw URL is what gets added to Basecamp's package
-      manager. Two paths: fork it ourselves (fast, fully in our control) or
-      PR this module into the shared `logos-co/logos-modules-v2` catalog
-      (more official, needs maintainer review/merge). Needs a decision on
-      which before executing — not done unilaterally since it means
-      creating/publishing a new public repository.
+- [x] Served pre-built in a Logos module catalog — **done, verified by
+      fetching the live public artifact, not by assuming the pipeline
+      worked.** Forked `logos-co/logos-modules-release-base` to
+      [`bleu/logos-modules-release-base`](https://github.com/bleu/logos-modules-release-base),
+      registered `logos-forum` via its `add-module.sh` (adds it as a git
+      submodule + generates a per-module release workflow), configured
+      `logos-repo.json`, and ran the "Release logos_forum" GitHub Actions
+      workflow. Confirmed end to end by curling the real public URLs:
+      - `logos-repo.json` (what a Basecamp user adds under Settings →
+        Repositories) resolves and is well-formed.
+      - Its `indexUrl` resolves to a real `index.json` listing
+        `logos_forum` v0.1.0 with working download URLs, sha256/rootHash
+        values, and **3 successfully built variants**: `darwin-arm64`,
+        `linux-amd64`, `linux-arm64`.
+
+      **Honest caveat, not glossed over:** the workflow run's own GitHub
+      conclusion is `failure`, not `success` — its `windows-x86_64` build
+      job failed with `metadata.json: module 'logos_forum' lists
+      dependencies that publish no LIDL — contract: keystore_signer,
+      storage_module`. This is a gap in those two upstream modules' Windows
+      cross-compilation support (they don't publish a Windows-target LIDL
+      contract this catalog's pinned module-builder can consume), not a bug
+      introduced by this repo. GitHub Actions marks a whole run `failure`
+      when any job in its matrix fails, even though the `release` job
+      downstream still ran and published correctly for the platforms that
+      did build. So: the *catalog listing itself* is real, live, and
+      fetchable; the *Windows platform support* within it is not, and the
+      Actions tab for this release will show a red X until that's narrowed
+      to only the platforms known to build, or the upstream LIDL gap is
+      fixed.
 - [x] CI green on default branch — [nix build on push/PR](https://github.com/bleu/logos-forum/actions), passing.
 - [ ] Narrated video demo — not yet recorded.
 

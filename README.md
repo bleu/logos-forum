@@ -152,7 +152,12 @@ Verified working: backend (topics, replies, three posting modes, multi-
 account management), native QML UI for all of the above, private-topic
 creation/invite with **confirmed ciphertext at rest** (inspected the raw
 local SQLite document directly — title/body are encrypted blobs, not
-plaintext, for a private topic; see [`FURPS.md`](FURPS.md#private-topics-beyond-rfp-scope)).
+plaintext, for a private topic; see [`FURPS.md`](FURPS.md#private-topics-beyond-rfp-scope)),
+and served in a live module catalog — add
+`https://raw.githubusercontent.com/bleu/logos-modules-release-base/main/logos-repo.json`
+to Basecamp's package manager (Settings → Repositories) to install
+`logos_forum` from it directly; verified by fetching the published
+`index.json` itself, not just assuming the release pipeline worked.
 
 Not yet done, in rough priority order:
 
@@ -168,12 +173,11 @@ Not yet done, in rough priority order:
 2. **Orphaned-reply recovery ("reconstruct a topic from its title") is not
    implemented in the native UI.** The backend slot (`reconstructTopic`)
    still exists and works; there's no UI hook for it yet.
-3. **Not published to a Logos module catalog.**
-4. **No automated test suite yet** (neither the fork nor this project has
+3. **No automated test suite yet** (neither the fork nor this project has
    one). Candidates: C++ unit tests for `private_topic_crypto` (pure
    functions, fast, no `nix run` needed), and Qt Quick Test for the QML UI's
    own logic.
-5. **Basecamp packaging builds, installs, and is recognized by the real
+4. **Basecamp packaging builds, installs, and is recognized by the real
    package manager — confirmed; final visual render inside the GUI is
    not.** Built the real `logos-co/logos-basecamp` from source, installed
    this module into it via `lgpm` (the actual package-manager CLI), and
@@ -186,9 +190,14 @@ Not yet done, in rough priority order:
    live window. See [`FURPS.md`](FURPS.md) for the full trace, including a
    real bug this caught and fixed (`metadata.json` was missing the
    required 256x256 icon, which made packaging fail outright).
-6. **Standalone website** (a separate, non-Basecamp frontend) — scoped in
+5. **Standalone website** (a separate, non-Basecamp frontend) — scoped in
    [#10](https://github.com/bleu/logos-forum/issues/10), not started.
-7. **No demo video yet** (script drafted at [`DEMO_SCRIPT.md`](DEMO_SCRIPT.md)).
+6. **No demo video yet** (script drafted at [`DEMO_SCRIPT.md`](DEMO_SCRIPT.md)).
+7. **Windows build of the module-catalog release fails** — not this repo's
+   bug: `keystore_signer`/`storage_module` don't publish a Windows-target
+   LIDL contract this catalog's module-builder can consume. darwin-arm64
+   and linux-amd64/arm64 all build and are live in the catalog; see
+   FURPS.md's module-catalog entry for the exact error and why.
 
 ## Roadmap
 
