@@ -214,8 +214,11 @@ itself, see README's "What's missing" and issue
       Nothing found, searched, or documented (including a separate
       `lez-faucet` Basecamp app, whose payout is far short of the amount
       required anyway) offers a working funding path today.
-- [~] Basecamp GUI loadable with local build instructions — a later session
-      built the real `logos-co/logos-basecamp` from source (`nix build
+- [x] Basecamp GUI loadable with local build instructions — **confirmed by
+      the user actually opening and loading Logos Forum inside a real,
+      running Basecamp instance**, not just at the package-manager level.
+      A later session built the real `logos-co/logos-basecamp` from source
+      (`nix build
       github:logos-co/logos-basecamp#app`, a comparably heavy compile to
       the nwaku one above — completed clean, no errors) and tested the
       actual install path end to end:
@@ -236,15 +239,39 @@ itself, see README's "What's missing" and issue
          it started cleanly, loaded its own 6 core modules, and logged
          `MainContainer created` (the actual GUI window, not just backend
          services).
-      **Not independently confirmed**: that the Logos Forum tile actually
-      renders/functions once opened inside that window — this session has
-      no Screen Recording or Accessibility permission to inspect the live
-      GUI, and this wasn't verified via a different channel (e.g. the QML
-      debug inspector Basecamp also exposes on port 3768, same as the
-      standalone harness). So: package-manager-level installation and
-      recognition is solidly confirmed; final-mile visual confirmation
-      needs someone to actually look at the window, or a future session
-      with the right local permissions.
+      5. Opening "Forum" from Basecamp's search at this point surfaced a
+         **"Missing Dependencies"** dialog — a real, useful finding: unlike
+         the standalone `nix run .` harness (which bakes a merged
+         `modules/` dir from `metadata.json`'s dependency graph at *build*
+         time via `collectAllModuleDeps`), Basecamp resolves dependencies
+         at *runtime* purely from what's installed in its own `modules/`
+         dir — installing only `logos_forum` is not enough. The dialog
+         named them one layer at a time as each was resolved: first
+         `delivery_module` + `keystore_signer` (metadata.json's direct
+         deps), then `rln_module`, then `rln_lez_module` +
+         `membership_allocation_client_module` (delivery_module's own
+         transitive deps, each with their own `<name>-lgx` package already
+         exposed by `logos-delivery-module`'s flake — no extra plumbing
+         needed, just `nix build
+         github:logos-co/logos-delivery-module/v0.4.0#<name>-lgx` and
+         `lgpm install` per module, same as step 2). After all 6 modules
+         (`logos_forum`, `delivery_module`, `keystore_signer`,
+         `rln_module`, `rln_lez_module`,
+         `membership_allocation_client_module`) were installed into the
+         same `--user-dir` and Basecamp relaunched, **the user confirmed
+         opening Logos Forum inside the running Basecamp window
+         successfully.**
+
+      Note `storage_module` was never flagged as missing — Basecamp ships
+      it as one of its own 6 bundled core modules already, so it didn't
+      need separate installation here. A real end-user installing from the
+      module catalog would get this same multi-module dependency chain
+      resolved automatically via Basecamp's package manager UI (assuming
+      `delivery_module` and its own transitive dependencies are *also*
+      served from a catalog it has configured) — this session verified the
+      mechanics by hand because no such catalog entries exist for those
+      upstream modules yet, only for `logos_forum` itself (see the module-
+      catalog entry below).
       Also found: `.#lgx-portable` (the fully self-contained variant
       meant for real distribution) builds fine, but this machine's `lgpm`
       refused it — "no variant matching this platform... tried

@@ -153,11 +153,23 @@ account management), native QML UI for all of the above, private-topic
 creation/invite with **confirmed ciphertext at rest** (inspected the raw
 local SQLite document directly — title/body are encrypted blobs, not
 plaintext, for a private topic; see [`FURPS.md`](FURPS.md#private-topics-beyond-rfp-scope)),
-and served in a live module catalog — add
+served in a live module catalog — add
 `https://raw.githubusercontent.com/bleu/logos-modules-release-base/main/logos-repo.json`
 to Basecamp's package manager (Settings → Repositories) to install
 `logos_forum` from it directly; verified by fetching the published
-`index.json` itself, not just assuming the release pipeline worked.
+`index.json` itself, not just assuming the release pipeline worked — and
+**loading inside a real Basecamp install**, confirmed by actually opening
+it there. Note that opening it requires `delivery_module`,
+`keystore_signer`, `rln_module`, `rln_lez_module`, and
+`membership_allocation_client_module` to also be installed in that same
+Basecamp instance (Basecamp resolves dependencies at runtime from what's
+installed, unlike the standalone `nix run .` harness, which bakes them in
+at build time) — `storage_module` is the one exception, since Basecamp
+ships it as one of its own bundled core modules already. See
+[`FURPS.md`](FURPS.md) for the exact commands used to build and install
+each one, and a real bug this process caught and fixed along the way
+(`metadata.json` was missing the required 256x256 icon, which made
+packaging fail outright).
 
 Not yet done, in rough priority order:
 
@@ -177,23 +189,10 @@ Not yet done, in rough priority order:
    one). Candidates: C++ unit tests for `private_topic_crypto` (pure
    functions, fast, no `nix run` needed), and Qt Quick Test for the QML UI's
    own logic.
-4. **Basecamp packaging builds, installs, and is recognized by the real
-   package manager — confirmed; final visual render inside the GUI is
-   not.** Built the real `logos-co/logos-basecamp` from source, installed
-   this module into it via `lgpm` (the actual package-manager CLI), and
-   confirmed via `lgpm list` against that install that it's recognized
-   correctly (`logos_forum 0.1.0 ui_qml social`); launched the real
-   `LogosBasecamp` binary against that install and it started cleanly with
-   its GUI window created. What's *not* independently confirmed: that the
-   Logos Forum tile actually renders/functions once opened — this
-   environment has no screen-recording/accessibility access to check the
-   live window. See [`FURPS.md`](FURPS.md) for the full trace, including a
-   real bug this caught and fixed (`metadata.json` was missing the
-   required 256x256 icon, which made packaging fail outright).
-5. **Standalone website** (a separate, non-Basecamp frontend) — scoped in
+4. **Standalone website** (a separate, non-Basecamp frontend) — scoped in
    [#10](https://github.com/bleu/logos-forum/issues/10), not started.
-6. **No demo video yet** (script drafted at [`DEMO_SCRIPT.md`](DEMO_SCRIPT.md)).
-7. **Windows build of the module-catalog release fails** — not this repo's
+5. **No demo video yet** (script drafted at [`DEMO_SCRIPT.md`](DEMO_SCRIPT.md)).
+6. **Windows build of the module-catalog release fails** — not this repo's
    bug: `keystore_signer`/`storage_module` don't publish a Windows-target
    LIDL contract this catalog's module-builder can consume. darwin-arm64
    and linux-amd64/arm64 all build and are live in the catalog; see
