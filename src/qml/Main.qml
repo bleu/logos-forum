@@ -61,9 +61,10 @@ Item {
                                      // avoids relying on ListModel mutations to retrigger
                                      // a derived property binding automatically.
     property string postMode: "signed" // "signed" | "alias" | "anonymous"
+    property bool privateMode: false // composer's "Private topic" checkbox
     property string aliasText: ""
     property string lastError: ""
-    property string activeModal: "" // "", "private", "invite", "sharekey", "newaccount", "renameaccount"
+    property string activeModal: "" // "", "invite", "sharekey", "newaccount", "renameaccount"
     property var repliesByTopic: ({})
     property var deliveryStates: ({}) // messageId -> {state, detail}; messageId is the
                                        // same id used as topicsModel's topicId / a reply's
@@ -89,6 +90,28 @@ Item {
         return !!root.deliveryStates[id] || (!!author && !!root.backend && author === root.backend.myAddress);
     }
     function isOutboxState(state) { return state === "pending" || state === "failed"; }
+
+    // deliveryStates is populated live by onMessageStateChanged, which only
+    // fires for events that happen *during this session*. A post restored
+    // from backlog on startup has no such event, so its deliveryState would
+    // default to "" even if it is genuinely still pending/failed in the
+    // backend's durable store — making the Outbox filter/badge look empty
+    // right after a restart regardless of the real state. Backfill it from
+    // the same per-message history loadHistory() already exposes.
+    function refreshOutboxStateFromHistory(id) {
+        if (!root.backend || root.deliveryStates[id]) return;
+        logos.watch(root.backend.loadHistory(id), function (json) {
+            var list = [];
+            try { list = JSON.parse(json); } catch (e) { return; }
+            for (var i = list.length - 1; i >= 0; i--) {
+                var ev = list[i].event;
+                if (ev === "pending" || ev === "propagated" || ev === "sent" || ev === "failed") {
+                    root.applyDeliveryState(id, ev, list[i].detail || "");
+                    return;
+                }
+            }
+        }, function () {});
+    }
 
     function applyDeliveryState(id, state, detail) {
         root.deliveryStates[id] = { state: state, detail: detail || "" };
@@ -147,7 +170,12 @@ Item {
     }
     function shortAddr(a) {
         if (!a) return "";
-        return a.length > 10 ? (a.substring(0, 4) + "…" + a.substring(a.length - 2)) : a;
+        return a.length > 16 ? (a.substring(0, 6) + "…" + a.substring(a.length - 4)) : a;
+    }
+    function copyToClipboard(text) {
+        clipboardHelper.text = text;
+        clipboardHelper.selectAll();
+        clipboardHelper.copy();
     }
     function fmtTime(ns) {
         if (!ns) return "";
@@ -175,6 +203,8 @@ Item {
             root.currentTopic = entry;
             rebuildRepliesModel();
         }
+        if (!ds && author && root.backend && author === root.backend.myAddress)
+            root.refreshOutboxStateFromHistory(id);
     }
 
     // A reply that outruns its topic (out-of-order network delivery) needs
@@ -201,6 +231,8 @@ Item {
         }
         if (!replaced) arr.push(entry);
         if (topicId === root.selectedTopicId) rebuildRepliesModel();
+        if (!ds && author && root.backend && author === root.backend.myAddress)
+            root.refreshOutboxStateFromHistory(id);
     }
 
     function rebuildRepliesModel() {
@@ -211,6 +243,18 @@ Item {
 
     function replyCountFor(topicId) {
         return (repliesByTopic[topicId] || []).length;
+    }
+
+    // The Outbox badge counts pending/failed replies alongside topics (see
+    // its badge binding), but the feed list is one row per topic — without
+    // this, a topic whose only stuck item is a reply would be counted but
+    // never actually shown, so clicking into "Outbox" could say "Nothing
+    // waiting to send" while the badge still read 1.
+    function topicHasOutboxReply(topicId) {
+        var arr = repliesByTopic[topicId] || [];
+        for (var i = 0; i < arr.length; i++)
+            if (root.isOutboxState(arr[i].deliveryState)) return true;
+        return false;
     }
 
     function rebuildAccountsModel() {
@@ -248,21 +292,48 @@ Item {
         }
     }
 
+    function applyBacklogJson(json) {
+        var list = [];
+        try { list = JSON.parse(json); } catch (e) { root.log("backlog parse error: " + e); return; }
+        for (var i = 0; i < list.length; i++) {
+            var p = list[i];
+            // loadBacklog()'s JSON names this field "private" (see
+            // logos_forum_backend.cpp), unlike the topicReceived SIGNAL's
+            // positional isPrivate arg — reading "isPrivate" here was always
+            // undefined, silently losing private/locked status (and the
+            // already-cleared title/body) on every restart or manual refresh.
+            if (p.kind === "topic") root.upsertTopic(p.id, p.title, p.body, p.author, p.alias, p.ts, !!p.private, !!p.locked);
+            else root.upsertReply(p.id, p.topicId, p.body, p.author, p.alias, p.ts);
+        }
+        root.log("backlog restored: " + list.length + " item(s)");
+    }
+
     function maybeLoadBacklog() {
         if (root.backlogLoaded || !root.ready || !root.backend) return;
         root.backlogLoaded = true;
-        logos.watch(backend.loadBacklog(), function (json) {
-            var list = [];
-            try { list = JSON.parse(json); } catch (e) { root.log("backlog parse error: " + e); return; }
-            for (var i = 0; i < list.length; i++) {
-                var p = list[i];
-                if (p.kind === "topic") root.upsertTopic(p.id, p.title, p.body, p.author, p.alias, p.ts, !!p.isPrivate, !!p.locked);
-                else root.upsertReply(p.id, p.topicId, p.body, p.author, p.alias, p.ts);
-            }
-            root.log("backlog restored: " + list.length + " item(s)");
-        }, function (err) {
+        logos.watch(backend.loadBacklog(), root.applyBacklogJson, function (err) {
             root.log("backlog load failed: " + err);
             root.backlogLoaded = false;
+        });
+    }
+
+    // Re-pulls everything already in this install's own local store and
+    // reconciles it into the feed, without a restart. upsertTopic/upsertReply
+    // are update-in-place (by id), so calling this repeatedly is harmless.
+    // Mainly useful against the dev/standalone harness's known gap — several
+    // of its instances can share one on-disk store (see README "What's
+    // missing"), so a sibling instance's write never signals this one — but
+    // it's a reasonable "did I miss anything" affordance in general too.
+    property bool refreshingBacklog: false
+    function refreshBacklog() {
+        if (root.refreshingBacklog || !root.ready || !root.backend) return;
+        root.refreshingBacklog = true;
+        logos.watch(backend.loadBacklog(), function (json) {
+            root.refreshingBacklog = false;
+            root.applyBacklogJson(json);
+        }, function (err) {
+            root.refreshingBacklog = false;
+            root.log("backlog refresh failed: " + err);
         });
     }
 
@@ -345,6 +416,11 @@ Item {
         property alias text: input.text
         property string placeholder: ""
         property bool big: false
+        // For pasting key/address-like values: without this, the default
+        // font's proportional digit spacing makes a long base64 string look
+        // broken up (e.g. a run of digits rendering with odd gaps), since
+        // nothing here sets a fixed-width font otherwise.
+        property bool mono: false
         implicitHeight: big ? 56 : 44
         radius: theme.radiusSm
         color: theme.surface
@@ -358,7 +434,7 @@ Item {
             anchors.rightMargin: 16
             verticalAlignment: TextInput.AlignVCenter
             font.pixelSize: field.big ? 20 : 14
-            font.family: field.big ? theme.fontSerif : ""
+            font.family: field.mono ? theme.fontMono : (field.big ? theme.fontSerif : "")
             color: theme.text
             selectionColor: theme.info
             selectByMouse: true
@@ -512,6 +588,207 @@ Item {
         }
     }
 
+    // Compact per-message corner mark: the confirmed delivery time once a
+    // post is actually stored on the network, else a watch icon. Replaces
+    // the old History link/modal — just the fact at a glance, no click-in.
+    component DeliveryTimeMark: Item {
+        id: dtm
+        property string messageId: ""
+        property string authorAddr: "" // empty for anonymous/alias — see root.isMine()
+        // Watch-icon-forever bug: a post we never authored (someone else's,
+        // or our own from before this feature existed) has no delivery
+        // milestones to show by design, not because it's stuck — showing a
+        // watch for it looked identical to "still sending" and was
+        // misleading. Only render anything at all for a post that's
+        // actually ours to report on.
+        readonly property bool applicable: root.isMine(dtm.messageId, dtm.authorAddr)
+        // Authoritative once known: 0 means "not confirmed yet", resolved by
+        // actually asking the backend's durable history (survives a
+        // restart), not an in-memory map that starts empty every launch —
+        // that was the bug: everything looked unsent again after reopening
+        // the app, even though delivery_module had confirmed it long ago.
+        property real deliveredAtMs: 0
+        readonly property bool delivered: deliveredAtMs > 0
+        visible: dtm.applicable
+        implicitWidth: !dtm.applicable ? 0 : (delivered ? timeText.implicitWidth : 14)
+        implicitHeight: 14
+
+        function refresh() {
+            dtm.deliveredAtMs = 0;
+            if (!dtm.messageId || !root.backend) return;
+            var forId = dtm.messageId;
+            logos.watch(root.backend.loadHistory(forId), function (json) {
+                if (dtm.messageId !== forId) return; // delegate recycled onto another row
+                var list = [];
+                try { list = JSON.parse(json); } catch (e) { return; }
+                for (var i = list.length - 1; i >= 0; i--) {
+                    if (list[i].event === "sent") {
+                        var ms = Number(list[i].ts) / 1e6;
+                        if (isFinite(ms) && ms > 0) dtm.deliveredAtMs = ms;
+                        return;
+                    }
+                }
+            }, function () {});
+        }
+        onMessageIdChanged: dtm.refresh()
+        Component.onCompleted: dtm.refresh()
+
+        // Live update for a post sent during this session: instant, no need
+        // to wait on a fresh loadHistory() round trip to see it flip.
+        Connections {
+            target: root.backend
+            ignoreUnknownSignals: true
+            function onMessageStateChanged(id, state, detail) {
+                if (id === dtm.messageId && state === "sent") dtm.deliveredAtMs = Date.now();
+            }
+        }
+
+        Text {
+            id: timeText
+            visible: dtm.delivered
+            anchors.verticalCenter: parent.verticalCenter
+            text: {
+                if (!dtm.delivered) return "";
+                var d = new Date(dtm.deliveredAtMs);
+                return d.toLocaleDateString() + " " + d.toLocaleTimeString().slice(0, 5);
+            }
+            font.pixelSize: 11
+            color: theme.textFaint
+        }
+        Icon {
+            visible: !dtm.delivered
+            anchors.verticalCenter: parent.verticalCenter
+            implicitWidth: 14; implicitHeight: 14
+            stroke: theme.textFaint
+            hasCircle: true; ccx: 12; ccy: 12; cr: 10
+            d: "M12 6v6l4 2"
+        }
+    }
+
+    // A small inline "copy to clipboard" affordance — flips to a checkmark
+    // briefly after a click, so the user has real feedback it worked.
+    component CopyIconButton: Item {
+        id: copyBtn
+        property string value: ""
+        implicitWidth: 15; implicitHeight: 15
+        property bool justCopied: false
+        Icon {
+            anchors.fill: parent
+            stroke: copyBtn.justCopied ? theme.success : (copyMa.containsMouse ? theme.textSecondary : theme.textFaint)
+            sw: 1.6
+            hasRect: !copyBtn.justCopied
+            rx: 9; ry: 9; rw: 13; rh: 13; rrad: 2
+            d: copyBtn.justCopied ? "M20 6 9 17l-5-5" : "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"
+        }
+        MouseArea {
+            id: copyMa
+            anchors.fill: parent
+            anchors.margins: -5
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: {
+                if (!copyBtn.value) return;
+                root.copyToClipboard(copyBtn.value);
+                copyBtn.justCopied = true;
+                copiedResetTimer.restart();
+            }
+        }
+        Timer { id: copiedResetTimer; interval: 1200; onTriggered: copyBtn.justCopied = false }
+    }
+
+    // A labeled checkbox — the app has no built-in one, just radio-styled
+    // mode cards elsewhere, so this is its own small component.
+    component AppCheckbox: RowLayout {
+        id: checkRoot
+        property bool checked: false
+        property string label: ""
+        spacing: 8
+        Rectangle {
+            width: 18; height: 18; radius: 4
+            color: checkRoot.checked ? theme.accent : "transparent"
+            border.width: 1.5
+            border.color: checkRoot.checked ? theme.accent : theme.borderStrong
+            Behavior on color { ColorAnimation { duration: 100 } }
+            Icon {
+                anchors.centerIn: parent
+                implicitWidth: 12; implicitHeight: 12
+                visible: checkRoot.checked
+                stroke: theme.accentInk
+                sw: 2.6
+                d: "M20 6 9 17l-5-5"
+            }
+        }
+        Text { text: checkRoot.label; font.pixelSize: 14; font.weight: Font.Medium; color: theme.text }
+        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: checkRoot.checked = !checkRoot.checked }
+    }
+
+    // A read-only key value with a copy button — for displaying the user's
+    // own key so they can share it, never for typing one in (that's an
+    // AppField). Looks like a field so it reads as "this is a value", but
+    // isn't an editable TextInput, so it never shows a text cursor.
+    component KeyDisplay: Rectangle {
+        id: keyDisp
+        property string value: ""
+        implicitHeight: 44
+        radius: theme.radiusSm
+        color: theme.surface
+        border.width: 1
+        border.color: theme.borderStronger
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 16
+            anchors.rightMargin: 12
+            spacing: 10
+            Text {
+                Layout.fillWidth: true
+                text: keyDisp.value
+                font.family: theme.fontMono
+                font.pixelSize: 13
+                color: theme.text
+                elide: Text.ElideMiddle
+            }
+            CopyIconButton { value: keyDisp.value }
+        }
+    }
+
+    // A removable badge for one member's encryption key in the private-topic
+    // composer — shortened for display, never truncated in the value actually
+    // sent to createPrivateTopic().
+    component KeyChip: Rectangle {
+        id: chip
+        property string value: ""
+        signal removeRequested()
+        implicitWidth: chipRow.implicitWidth + 20
+        implicitHeight: chipRow.implicitHeight + 14
+        radius: theme.radiusMd
+        color: theme.surface
+        border.width: 1
+        border.color: theme.borderStrong
+        RowLayout {
+            id: chipRow
+            anchors.centerIn: parent
+            spacing: 8
+            Text { text: root.shortAddr(chip.value); font.family: theme.fontMono; font.pixelSize: 12; color: theme.textSecondary }
+            Item {
+                implicitWidth: 14; implicitHeight: 14
+                Icon {
+                    anchors.fill: parent
+                    d: "M18 6 6 18M6 6l12 12"
+                    stroke: chipCloseMa.containsMouse ? theme.danger : theme.textFaint
+                    sw: 1.8
+                }
+                MouseArea {
+                    id: chipCloseMa
+                    anchors.fill: parent
+                    anchors.margins: -5
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: chip.removeRequested()
+                }
+            }
+        }
+    }
+
     // 5x5 pixel-art identicon, or a simple "anonymous" glyph when isAnon.
     component IdentityGlyph: Rectangle {
         id: glyphRoot
@@ -614,6 +891,10 @@ Item {
         MouseArea { anchors.fill: parent; onClicked: root.activeModal = "" }
     }
 
+    // Invisible — TextEdit.copy() is the portable way to reach the system
+    // clipboard from plain QtQuick, no Qt.labs.platform/C++ bridge needed.
+    TextEdit { id: clipboardHelper; visible: false; text: "" }
+
     // ── Root background + layout ─────────────────────────────────────────────
     Rectangle { anchors.fill: parent; color: theme.pageBg }
 
@@ -677,9 +958,13 @@ Item {
                                     font.pixelSize: 14; font.weight: Font.Medium; color: theme.text
                                     elide: Text.ElideRight; Layout.fillWidth: true
                                 }
-                                Text {
-                                    text: "uid·" + root.shortAddr(backend ? backend.myAddress : "")
-                                    font.family: theme.fontMono; font.pixelSize: 12; color: theme.textFaint
+                                RowLayout {
+                                    spacing: 6
+                                    Text {
+                                        text: "uid·" + root.shortAddr(backend ? backend.myAddress : "")
+                                        font.family: theme.fontMono; font.pixelSize: 12; color: theme.textFaint
+                                    }
+                                    CopyIconButton { z: 1; value: backend ? backend.myAddress : "" }
                                 }
                             }
                             Icon { implicitWidth: 16; implicitHeight: 16; d: "m6 9 6 6 6-6"; stroke: theme.textFaint }
@@ -812,6 +1097,19 @@ Item {
                                 }
                             }
                             AppButton {
+                                id: refreshBtn
+                                text: ""
+                                iconPath: "M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16m0 5v-5h-5"
+                                enabled2: !root.refreshingBacklog
+                                onClicked: root.refreshBacklog()
+                                RotationAnimator on rotation {
+                                    running: root.refreshingBacklog
+                                    loops: Animation.Infinite
+                                    from: 0; to: 360; duration: 900
+                                    onRunningChanged: if (!running) refreshBtn.rotation = 0
+                                }
+                            }
+                            AppButton {
                                 text: "New topic"
                                 iconPath: "M12 5v14M5 12h14"
                                 primary: true
@@ -821,7 +1119,14 @@ Item {
 
                         Card {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: feedList.count === 0 ? 160 : (feedList.count * 94)
+                            // feedList.implicitHeight, not feedRepeater.count * 94 — the
+                            // repeater's count is every topic regardless of the active
+                            // filter, so under "My posts"/"Outbox" (mostly hidden rows)
+                            // that card was forced to the *unfiltered* total's height,
+                            // floating the one visible row inside a mostly-empty box.
+                            // implicitHeight reflects only what's actually visible, since
+                            // a hidden row's own Layout.preferredHeight is already 0.
+                            Layout.preferredHeight: feedRepeater.count === 0 ? 160 : Math.max(94, feedList.implicitHeight)
                             radius: theme.radiusLg
 
                             Text {
@@ -834,7 +1139,6 @@ Item {
 
                             ColumnLayout {
                                 id: feedList
-                                property int count: feedRepeater.count
                                 anchors.fill: parent
                                 spacing: 0
                                 Repeater {
@@ -854,7 +1158,7 @@ Item {
                                         required property string deliveryState
                                         visible: root.feedFilter === "topics" ||
                                                  (root.feedFilter === "mine" && root.isMine(topicId, author)) ||
-                                                 (root.feedFilter === "outbox" && root.isOutboxState(deliveryState))
+                                                 (root.feedFilter === "outbox" && (root.isOutboxState(deliveryState) || root.topicHasOutboxReply(topicId)))
                                         Layout.fillWidth: true
                                         Layout.preferredHeight: visible ? 94 : 0
                                         color: rowMa.containsMouse ? theme.hover : "transparent"
@@ -1029,7 +1333,7 @@ Item {
                             }
                             Text { text: "You don't have access to this private topic."; color: theme.text; wrapMode: Text.Wrap; Layout.alignment: Qt.AlignHCenter }
                             Text { text: "Ask a member to invite your encryption key:"; color: theme.textTertiary; font.pixelSize: 13; Layout.alignment: Qt.AlignHCenter }
-                            AppField { Layout.fillWidth: true; Layout.maximumWidth: 420; Layout.alignment: Qt.AlignHCenter; text: backend ? backend.myEncPublicKey : "" }
+                            KeyDisplay { Layout.fillWidth: true; Layout.maximumWidth: 420; Layout.alignment: Qt.AlignHCenter; value: backend ? backend.myEncPublicKey : "" }
                         }
 
                         // Normal thread
@@ -1055,7 +1359,6 @@ Item {
                                     }
                                     Text { text: root.replyCountFor(root.selectedTopicId) + " replies"; color: theme.textFaint; font.pixelSize: 12 }
                                     Text { text: root.currentTopic ? root.fmtTime(root.currentTopic.ts) : ""; color: theme.textFaint; font.pixelSize: 12 }
-                                    DeliveryBadge { state: root.currentTopic ? root.currentTopic.deliveryState : "" }
                                     Item { Layout.fillWidth: true }
                                     AppButton {
                                         text: "Invite…"
@@ -1075,24 +1378,36 @@ Item {
                                     anchors.margins: 28
                                     spacing: 16
                                     RowLayout {
+                                        Layout.fillWidth: true
                                         spacing: 12
                                         IdentityGlyph {
                                             seed: root.currentTopic ? (root.currentTopic.alias || root.currentTopic.author || "?") : "?"
                                             isAnon: root.currentTopic ? (!root.currentTopic.alias && !root.currentTopic.author) : false
                                         }
                                         ColumnLayout {
-                                            Layout.fillWidth: true
                                             spacing: 1
-                                            Text {
-                                                text: root.currentTopic ? (root.currentTopic.alias ? root.currentTopic.alias : (root.currentTopic.author ? ("uid·" + root.shortAddr(root.currentTopic.author)) : "Anonymous")) : ""
-                                                font.family: root.currentTopic && !root.currentTopic.alias && root.currentTopic.author ? theme.fontMono : ""
-                                                font.weight: Font.Medium; font.pixelSize: 15; color: theme.text
+                                            RowLayout {
+                                                spacing: 6
+                                                Text {
+                                                    text: root.currentTopic ? (root.currentTopic.alias ? root.currentTopic.alias : (root.currentTopic.author ? ("uid·" + root.shortAddr(root.currentTopic.author)) : "Anonymous")) : ""
+                                                    font.family: root.currentTopic && !root.currentTopic.alias && root.currentTopic.author ? theme.fontMono : ""
+                                                    font.weight: Font.Medium; font.pixelSize: 15; color: theme.text
+                                                }
+                                                CopyIconButton {
+                                                    visible: !!root.currentTopic && !root.currentTopic.alias && !!root.currentTopic.author
+                                                    value: root.currentTopic ? root.currentTopic.author : ""
+                                                }
                                             }
                                             Text {
-                                                text: (root.currentTopic ? (root.currentTopic.alias ? "Alias" : (root.currentTopic.author ? "Unique ID" : "Anonymous")) : "") +
-                                                      (root.currentTopic && root.fmtTime(root.currentTopic.ts) ? ("  ·  " + root.fmtTime(root.currentTopic.ts)) : "")
+                                                text: root.currentTopic ? (root.currentTopic.alias ? "Alias" : (root.currentTopic.author ? "Unique ID" : "Anonymous")) : ""
                                                 font.pixelSize: 12; color: theme.textFaint
                                             }
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                        DeliveryTimeMark {
+                                            Layout.alignment: Qt.AlignTop
+                                            messageId: root.selectedTopicId
+                                            authorAddr: root.currentTopic ? root.currentTopic.author : ""
                                         }
                                     }
                                     Text {
@@ -1142,6 +1457,7 @@ Item {
                                             anchors.margins: 22
                                             spacing: 12
                                             RowLayout {
+                                                Layout.fillWidth: true
                                                 spacing: 10
                                                 IdentityGlyph {
                                                     seed: replyCard.alias || replyCard.author || "?"
@@ -1152,6 +1468,10 @@ Item {
                                                     text: replyCard.alias ? replyCard.alias : (replyCard.author ? ("uid·" + root.shortAddr(replyCard.author)) : "Anonymous")
                                                     font.weight: Font.Medium; font.pixelSize: 14; color: theme.text
                                                 }
+                                                CopyIconButton {
+                                                    visible: !replyCard.alias && !!replyCard.author
+                                                    value: replyCard.author
+                                                }
                                                 Rectangle {
                                                     visible: !!root.backend && replyCard.author === root.backend.myAddress
                                                     implicitWidth: youText.implicitWidth + 16; implicitHeight: 22; radius: 11
@@ -1159,8 +1479,7 @@ Item {
                                                     Text { id: youText; anchors.centerIn: parent; text: "You"; font.pixelSize: 11; font.weight: Font.DemiBold; color: theme.warnText }
                                                 }
                                                 Item { Layout.fillWidth: true }
-                                                DeliveryBadge { state: replyCard.deliveryState }
-                                                Text { text: root.fmtTime(replyCard.ts); font.pixelSize: 12; color: theme.textFaint; visible: !replyCard.deliveryState }
+                                                DeliveryTimeMark { messageId: replyCard.id; authorAddr: replyCard.author }
                                             }
                                             Text { text: replyCard.body; color: theme.textBody; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true }
                                         }
@@ -1309,21 +1628,81 @@ Item {
                                     }
                                 }
 
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.topMargin: 6
+                                    spacing: 12
+                                    ListModel { id: privateMembersModel }
+                                    AppCheckbox {
+                                        id: privateCheckbox
+                                        label: "Private topic"
+                                        checked: root.privateMode
+                                        onCheckedChanged: root.privateMode = checked
+                                    }
+                                    ColumnLayout {
+                                        visible: root.privateMode
+                                        Layout.fillWidth: true
+                                        spacing: 10
+                                        Text {
+                                            text: "Only the members whose encryption keys you add below (plus you) will be able to read this topic."
+                                            font.pixelSize: 12; color: theme.textTertiary; wrapMode: Text.Wrap; Layout.fillWidth: true
+                                        }
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+                                            AppField {
+                                                id: memberKeyInput
+                                                Layout.fillWidth: true
+                                                mono: true
+                                                placeholder: "Member's encryption key…"
+                                            }
+                                            AppButton {
+                                                text: "+"
+                                                onClicked: {
+                                                    var v = memberKeyInput.text.trim();
+                                                    if (v.length === 0) return;
+                                                    privateMembersModel.append({ key: v });
+                                                    memberKeyInput.text = "";
+                                                }
+                                            }
+                                        }
+                                        Flow {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+                                            Repeater {
+                                                model: privateMembersModel
+                                                delegate: KeyChip {
+                                                    required property string key
+                                                    required property int index
+                                                    value: key
+                                                    onRemoveRequested: privateMembersModel.remove(index)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
                                 RowLayout {
                                     Layout.fillWidth: true
                                     Layout.topMargin: 10
                                     AppButton { text: "Cancel"; onClicked: root.goToFeed("topics") }
                                     Item { Layout.fillWidth: true }
                                     AppButton {
-                                        text: "Private…"
-                                        onClicked: root.activeModal = "private"
-                                    }
-                                    AppButton {
                                         text: "Post topic"; primary: true
                                         onClicked: {
                                             if (newTitle.text.trim().length === 0) { root.lastError = "A topic needs a title"; return; }
-                                            root.callBackend(backend.createTopic(newTitle.text, newBody.text,
-                                                root.postMode === "alias" ? root.currentAlias() : "", root.postMode === "anonymous"));
+                                            if (root.privateMode) {
+                                                var members = [];
+                                                for (var i = 0; i < privateMembersModel.count; i++)
+                                                    members.push(privateMembersModel.get(i).key);
+                                                root.callBackend(backend.createPrivateTopic(newTitle.text, newBody.text, members,
+                                                    root.postMode === "alias" ? root.currentAlias() : "", root.postMode === "anonymous"));
+                                                privateMembersModel.clear();
+                                                root.privateMode = false;
+                                            } else {
+                                                root.callBackend(backend.createTopic(newTitle.text, newBody.text,
+                                                    root.postMode === "alias" ? root.currentAlias() : "", root.postMode === "anonymous"));
+                                            }
                                             newTitle.text = ""; newBody.text = "";
                                             root.goToFeed("topics");
                                         }
@@ -1461,7 +1840,11 @@ Item {
                                                 Layout.fillWidth: true
                                                 spacing: 1
                                                 Text { text: accCard.label; font.family: theme.fontSerif; font.pixelSize: 20; font.weight: Font.Medium; color: theme.text; elide: Text.ElideRight }
-                                                Text { text: "uid·" + root.shortAddr(accCard.keyId); font.family: theme.fontMono; font.pixelSize: 12; color: theme.textFaint }
+                                                RowLayout {
+                                                    spacing: 6
+                                                    Text { text: "uid·" + root.shortAddr(accCard.keyId); font.family: theme.fontMono; font.pixelSize: 12; color: theme.textFaint }
+                                                    CopyIconButton { value: accCard.keyId }
+                                                }
                                             }
                                         }
                                         Rectangle {
@@ -1549,7 +1932,9 @@ Item {
                             Text { text: "Used in topics"; font.family: theme.fontSerif; font.pixelSize: 24; font.weight: Font.Medium; color: theme.text }
                             Card {
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: usedList.count === 0 ? 70 : (usedList.count * 58)
+                                // Same fix as the feed list above: implicitHeight (only
+                                // what's actually visible), not the unfiltered total count.
+                                Layout.preferredHeight: usedRepeater.count === 0 ? 70 : Math.max(58, usedList.implicitHeight)
                                 radius: theme.radiusMd
                                 Text {
                                     anchors.centerIn: parent
@@ -1559,7 +1944,6 @@ Item {
                                 }
                                 ColumnLayout {
                                     id: usedList
-                                    property int count: usedRepeater.count
                                     anchors.fill: parent
                                     spacing: 0
                                     Repeater {
@@ -1611,54 +1995,6 @@ Item {
     // ── Modals ───────────────────────────────────────────────────────────────
     ModalScrim {}
 
-    // Private topic
-    Rectangle {
-        visible: root.activeModal === "private"
-        anchors.centerIn: parent
-        z: 101
-        width: 400
-        height: col.implicitHeight + 32
-        radius: theme.radiusLg
-        color: theme.surfaceRaised
-        border.width: 1; border.color: theme.borderStrong
-        ColumnLayout {
-            id: col
-            anchors.fill: parent
-            anchors.margins: 20
-            spacing: 10
-            RowLayout {
-                spacing: 8
-                Icon { implicitWidth: 18; implicitHeight: 18; stroke: theme.text; hasRect: true; rx: 3; ry: 11; rw: 18; rh: 11; rrad: 2; d: "M7 11V7a5 5 0 0 1 10 0v4" }
-                Text { text: "New private topic"; font.pixelSize: 16; font.weight: Font.DemiBold; color: theme.text }
-            }
-            Text {
-                text: "Only the members whose encryption keys you paste below (plus you) will be able to read this topic."
-                font.pixelSize: 13; color: theme.textTertiary; wrapMode: Text.Wrap; Layout.fillWidth: true
-            }
-            AppField { id: ptTitle; Layout.fillWidth: true; placeholder: "Topic title…" }
-            AppArea { id: ptBody; Layout.fillWidth: true; Layout.preferredHeight: 56; placeholder: "Opening message (optional)…" }
-            AppArea { id: ptMembers; Layout.fillWidth: true; Layout.preferredHeight: 64; placeholder: "Member encryption keys, one per line…" }
-            Text { id: ptError; color: theme.danger; font.pixelSize: 12; visible: text.length > 0; wrapMode: Text.Wrap; Layout.fillWidth: true }
-            RowLayout {
-                Layout.alignment: Qt.AlignRight
-                spacing: 8
-                AppButton { text: "Cancel"; onClicked: root.activeModal = "" }
-                AppButton {
-                    text: "Create"; primary: true
-                    onClicked: {
-                        if (ptTitle.text.trim().length === 0) { ptError.text = "A topic needs a title"; return; }
-                        var members = ptMembers.text.split("\n").map(function (s) { return s.trim(); }).filter(function (s) { return s.length > 0; });
-                        root.callBackend(backend.createPrivateTopic(ptTitle.text, ptBody.text, members,
-                            root.postMode === "alias" ? root.currentAlias() : "", root.postMode === "anonymous"));
-                        ptTitle.text = ""; ptBody.text = ""; ptMembers.text = ""; ptError.text = "";
-                        root.activeModal = "";
-                        root.goToFeed("topics");
-                    }
-                }
-            }
-        }
-    }
-
     // Invite
     Rectangle {
         visible: root.activeModal === "invite"
@@ -1683,7 +2019,7 @@ Item {
                 text: "Paste the new member's encryption key (not their signing address)."
                 font.pixelSize: 13; color: theme.textTertiary; wrapMode: Text.Wrap; Layout.fillWidth: true
             }
-            AppField { id: inviteKey; Layout.fillWidth: true; placeholder: "Member encryption key…" }
+            AppField { id: inviteKey; Layout.fillWidth: true; mono: true; placeholder: "Member encryption key…" }
             Text { id: inviteError; color: theme.danger; font.pixelSize: 12; visible: text.length > 0; wrapMode: Text.Wrap; Layout.fillWidth: true }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
@@ -1726,7 +2062,7 @@ Item {
                 text: "Share this with someone (out of band) to let them invite you to a private topic."
                 font.pixelSize: 13; color: theme.textTertiary; wrapMode: Text.Wrap; Layout.fillWidth: true
             }
-            AppField { Layout.fillWidth: true; text: backend ? backend.myEncPublicKey : "" }
+            KeyDisplay { Layout.fillWidth: true; value: backend ? backend.myEncPublicKey : "" }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
                 AppButton { text: "Close"; onClicked: root.activeModal = "" }
@@ -1807,4 +2143,5 @@ Item {
             }
         }
     }
+
 }
