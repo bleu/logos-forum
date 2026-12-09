@@ -50,11 +50,19 @@ std::string contentTopicForDoc(const std::string& appName, int version,
 }
 
 std::string snapshotPointerTopic(const std::string& appName, int version, const std::string& collectionId) {
-    return "/" + appName + "/" + std::to_string(version) + "/" + collectionId + "/snapshot-ptr/proto";
+    // A hyphen, not a slash — Waku's namespaced content-topic parser accepts
+    // only 4 segments (/app/version/name/encoding) or 5 with a *numeric*
+    // leading generation prefix (RFC 23/WAKU2-TOPICS). A slash here produced
+    // 5 segments without that prefix, which the parser misread as a
+    // generation-prefixed topic and rejected ("generation should be a
+    // numeric value") — silently breaking this subscription for every
+    // collection, every run. See contentTopicForDoc's own hyphenated bucket
+    // suffix for the same reason.
+    return "/" + appName + "/" + std::to_string(version) + "/" + collectionId + "-snapshot-ptr/proto";
 }
 
 bool isSnapshotPointerTopic(const std::string& contentTopic) {
-    return contentTopic.find("/snapshot-ptr/proto") != std::string::npos;
+    return contentTopic.find("-snapshot-ptr/proto") != std::string::npos;
 }
 
 std::vector<uint8_t> encodeOp(const std::string& collectionId, const CrdtOp& op) {

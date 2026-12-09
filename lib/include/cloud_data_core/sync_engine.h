@@ -53,7 +53,11 @@ std::string contentTopicForDoc(const std::string& appName, int version,
 
 /// Control topic used to publish "latest snapshot CID" pointer messages for
 /// a collection (see PLAN.md "Durability / bootstrap bridge"):
-/// `/{appName}/{version}/{collectionId}/snapshot-ptr/proto`.
+/// `/{appName}/{version}/{collectionId}-snapshot-ptr/proto`. Hyphenated, not
+/// a separate path segment — Waku's content-topic grammar allows only a
+/// single `name` segment (plus an optional *numeric* generation prefix,
+/// which this isn't), so a slash here parses as the wrong, 5-segment form
+/// and gets rejected outright. See contentTopicForDoc's bucket suffix.
 std::string snapshotPointerTopic(const std::string& appName, int version, const std::string& collectionId);
 
 /// True if `contentTopic` is a snapshot-pointer control topic (as produced

@@ -56,6 +56,16 @@ class LogosForum
     // topicReceived (no network send). Returns "" on success, else an error.
     SLOT(QString reconstructTopic(QString topicId, QString title))
 
+    // A GitHub-PR-style timeline for one topic or reply, local to this
+    // install only (never synced — see cloud_data_core's HistoryEntry doc
+    // comment for why). JSON array of {"event","detail","ts"} oldest first;
+    // `event` is one of "created"/"pending"/"propagated"/"sent"/"failed",
+    // `ts` nanoseconds since the Unix epoch. Every message gets "created";
+    // only a message this install authored itself gets the delivery
+    // milestones, since delivery_module never reports an outcome for a
+    // post that arrived from someone else.
+    SLOT(QString loadHistory(QString messageId))
+
     // ── Accounts ──────────────────────────────────────────────────────────────
     // A user may hold several signing identities ("accounts"); exactly one is
     // selected at a time and signs everything posted from here on. Each is a

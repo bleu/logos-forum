@@ -97,6 +97,9 @@ public:
   // doc comment for why this is a slot and not a burst of startup signals.
   QString loadBacklog() override;
 
+  // A message's local lifecycle timeline. See the .rep's doc comment.
+  QString loadHistory(QString messageId) override;
+
   // .rep SLOTs — account management. Each returns "" on success or an error
   // description, and routes every state change through publishAccountState()
   // so myAddress / myLabel / accountsJson can never drift apart.

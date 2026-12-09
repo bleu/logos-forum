@@ -90,6 +90,13 @@ public:
     EngineResult remove(const std::string& collectionId, const std::string& docId);
     EngineResult subscribe(const std::string& collectionId, const std::string& docId);
 
+    /// See CloudDataStore::appendHistory/history — local-only message
+    /// lifecycle timeline. `history()`'s value is a JSON array of
+    /// `{"event", "detail", "ts"}` objects, oldest first.
+    EngineResult appendHistory(const std::string& messageId, const std::string& event,
+                               const std::string& detail, int64_t tsNanos);
+    EngineResult history(const std::string& messageId);
+
     /// Sets the peer address handed to Transport::fetchHistory() for
     /// cold-start backfill (see subscribe()); an empty string disables
     /// backfill, which is the default. Has to be supplied rather than

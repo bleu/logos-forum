@@ -423,6 +423,9 @@ void LogosForumBackend::settleSend(const QString &requestId,
   logEvent("send " + requestId.toStdString() + " -> " + state.toStdString() +
            (detail.isEmpty() ? "" : " (" + detail.toStdString() + ")"));
   emit messageStateChanged(messageId, state, detail);
+  if (m_engine)
+    m_engine->appendHistory(messageId.toStdString(), state.toStdString(),
+                            detail.toStdString(), nowNs());
 }
 
 QString LogosForumBackend::identityDir() const {
@@ -1181,6 +1184,8 @@ QString LogosForumBackend::publish(ForumMessage msg, bool anonymous,
   // the engine parks it in an outbox and retries. settleSend() resolves this
   // once delivery_module reports what became of the broadcast.
   emit messageStateChanged(msg.id, QStringLiteral("pending"), QString());
+  if (m_engine)
+    m_engine->appendHistory(msg.id.toStdString(), "pending", "", nowNs());
   return QString(); // empty == success
 }
 
@@ -1338,6 +1343,28 @@ QString LogosForumBackend::loadBacklog() {
       QJsonDocument(backlog).toJson(QJsonDocument::Compact));
 }
 
+QString LogosForumBackend::loadHistory(QString messageId) {
+  if (!m_engine)
+    return QStringLiteral("[]");
+
+  const cloud_data_core::EngineResult r =
+      m_engine->history(messageId.toStdString());
+  if (!r.success || !r.value.is_array())
+    return QStringLiteral("[]");
+
+  QJsonArray out;
+  for (const auto &row : r.value) {
+    if (!row.is_object())
+      continue;
+    out.append(QJsonObject{
+        {"event", QString::fromStdString(row.value("event", std::string()))},
+        {"detail", QString::fromStdString(row.value("detail", std::string()))},
+        {"ts", QString::number(row.value("ts", qint64(0)))},
+    });
+  }
+  return QString::fromUtf8(QJsonDocument(out).toJson(QJsonDocument::Compact));
+}
+
 void LogosForumBackend::handleDocumentChanged(const std::string &collectionId,
                                                  const std::string &docId,
                                                  const std::string &json) {
@@ -1412,6 +1439,14 @@ void LogosForumBackend::notePublished(const std::string &requestId,
 void LogosForumBackend::emitForumMessage(const ForumMessage &msg,
                                            qint64 timestamp, bool isPrivate,
                                            bool locked) {
+  // Every message, ours or not, gets a "created" milestone from its own
+  // content timestamp (not nowNs() — a backfilled post was created whenever
+  // its author actually posted it, not whenever this install heard about
+  // it). Deduplicated by appendHistory() itself, so a doc re-materializing
+  // on every restart never produces more than one row.
+  if (m_engine)
+    m_engine->appendHistory(msg.id.toStdString(), "created", "", timestamp);
+
   if (msg.type == QLatin1String("topic"))
     emit topicReceived(msg.id, msg.title, msg.body, msg.author, msg.alias,
                        isPrivate, locked, timestamp);

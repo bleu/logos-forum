@@ -33,6 +33,21 @@ struct ApplyResult {
     std::string materializedJson;
 };
 
+/// One timestamped lifecycle milestone for a message (topic or reply),
+/// local to this install only — never broadcast, never part of a signed
+/// payload (a delivery milestone like "sent" only exists after the message
+/// already went out, so it could never be covered by its own signature).
+/// This is what gives a GitHub-PR-style history: "created" (every message,
+/// from its own `ts`), then "pending"/"propagated"/"sent"/"failed" (only for
+/// a message this install itself authored — delivery_module never reports
+/// an outcome for someone else's post; see logos_forum.rep's
+/// messageStateChanged doc comment).
+struct HistoryEntry {
+    std::string event;   // "created" | "pending" | "propagated" | "sent" | "failed"
+    std::string detail;  // optional, e.g. an error string for "failed"
+    int64_t tsNanos = 0; // ns since Unix epoch, wall-clock when this app learned it
+};
+
 /// Embedded SQLite-backed local store: the authoritative `oplog`, the
 /// queryable `documents.materialized_json` projection, and the
 /// `outbox`/`subscriptions`/`peer_sequence` bookkeeping tables described in
@@ -141,6 +156,18 @@ public:
     // --- Subscriptions bookkeeping ------------------------------------------
     void recordSubscription(const std::string& contentTopic, const std::string& docId);
     std::vector<std::string> docsForTopic(const std::string& contentTopic);
+
+    // --- Message history (local-only lifecycle timeline) --------------------
+    /// Records one milestone for `messageId`, deduplicated by (messageId,
+    /// event): a second "created" or a second "sent" for the same message is
+    /// a no-op, so a replayed signal (e.g. backlog restore) never duplicates
+    /// a row. A message that genuinely cycles state (pending -> failed ->
+    /// pending -> sent) still gets one row per distinct event name, not one
+    /// per occurrence — this is a milestone timeline, not a retry log.
+    void appendHistory(const std::string& messageId, const std::string& event,
+                        const std::string& detail, int64_t tsNanos);
+    /// Every milestone recorded for `messageId`, oldest first.
+    std::vector<HistoryEntry> history(const std::string& messageId);
 
 private:
     std::string dataDir_;

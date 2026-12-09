@@ -62,6 +62,16 @@ CREATE TABLE IF NOT EXISTS peer_sequence (
     peer_id TEXT PRIMARY KEY,
     next_counter INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS message_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    message_id TEXT NOT NULL,
+    event TEXT NOT NULL,
+    detail TEXT,
+    ts_nanos INTEGER NOT NULL,
+    UNIQUE(message_id, event)
+);
+CREATE INDEX IF NOT EXISTS idx_history_message ON message_history(message_id);
 )SQL";
 
 std::string makeOpId(const std::string& peerId, uint64_t seq) {
@@ -528,6 +538,47 @@ std::vector<std::string> CloudDataStore::docsForTopic(const std::string& content
     sqlite3_bind_text(stmt, 1, contentTopic.c_str(), -1, SQLITE_TRANSIENT);
     while (sqlite3_step(stmt) == SQLITE_ROW) {
         out.emplace_back(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0)));
+    }
+    sqlite3_finalize(stmt);
+    return out;
+}
+
+void CloudDataStore::appendHistory(const std::string& messageId, const std::string& event,
+                                     const std::string& detail, int64_t tsNanos) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    sqlite3_stmt* stmt = nullptr;
+    sqlite3_prepare_v2(db_,
+        "INSERT OR IGNORE INTO message_history(message_id, event, detail, ts_nanos) "
+        "VALUES(?1,?2,?3,?4);",
+        -1, &stmt, nullptr);
+    sqlite3_bind_text(stmt, 1, messageId.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, event.c_str(), -1, SQLITE_TRANSIENT);
+    if (detail.empty()) {
+        sqlite3_bind_null(stmt, 3);
+    } else {
+        sqlite3_bind_text(stmt, 3, detail.c_str(), -1, SQLITE_TRANSIENT);
+    }
+    sqlite3_bind_int64(stmt, 4, tsNanos);
+    sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+}
+
+std::vector<HistoryEntry> CloudDataStore::history(const std::string& messageId) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<HistoryEntry> out;
+    sqlite3_stmt* stmt = nullptr;
+    sqlite3_prepare_v2(db_,
+        "SELECT event, detail, ts_nanos FROM message_history "
+        "WHERE message_id = ?1 ORDER BY ts_nanos, id;",
+        -1, &stmt, nullptr);
+    sqlite3_bind_text(stmt, 1, messageId.c_str(), -1, SQLITE_TRANSIENT);
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        HistoryEntry entry;
+        entry.event = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+        const unsigned char* detail = sqlite3_column_text(stmt, 1);
+        entry.detail = detail ? reinterpret_cast<const char*>(detail) : "";
+        entry.tsNanos = sqlite3_column_int64(stmt, 2);
+        out.push_back(std::move(entry));
     }
     sqlite3_finalize(stmt);
     return out;

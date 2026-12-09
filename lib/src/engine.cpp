@@ -224,6 +224,20 @@ EngineResult CloudDataEngine::query(const std::string& collectionId, const std::
     }
 }
 
+EngineResult CloudDataEngine::appendHistory(const std::string& messageId, const std::string& event,
+                                            const std::string& detail, int64_t tsNanos) {
+    store_->appendHistory(messageId, event, detail, tsNanos);
+    return {true, {}, ""};
+}
+
+EngineResult CloudDataEngine::history(const std::string& messageId) {
+    json arr = json::array();
+    for (const auto& entry : store_->history(messageId)) {
+        arr.push_back({{"event", entry.event}, {"detail", entry.detail}, {"ts", entry.tsNanos}});
+    }
+    return {true, arr, ""};
+}
+
 EngineResult CloudDataEngine::remove(const std::string& collectionId, const std::string& docId) {
     // Opportunistic retry of anything still undelivered. Cheap in the normal
     // case (idx_outbox_status, usually no rows) and keeps the outbox moving
