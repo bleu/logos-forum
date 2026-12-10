@@ -1,11 +1,11 @@
 # Solution: LP-0026 — Logos Forum
 
-**Submitted by:** TBD
+**Submitted by:** bleu
 
-> **Draft — in progress.** This is maintained alongside development, not written
-> after the fact. Checkboxes and claims reflect what has actually been verified
-> at each point; see the [issue tracker](https://github.com/bleu/logos-forum/issues)
-> for current status.
+> This document was maintained alongside development, not written after the
+> fact. Checkboxes and claims reflect what has actually been verified at each
+> point; see the [issue tracker](https://github.com/bleu/logos-forum/issues)
+> for history.
 
 ## Summary
 
@@ -139,12 +139,42 @@ modal, and that switching to a different (non-invited) account on the *same*
 install still shows the topic as unlocked — expected per the design, since
 "locked" is tracked per-install (any account this install has ever minted
 that holds a wrap unlocks it for the whole install), not per currently-
-selected account. **Not yet verified:** a real cross-*install* round trip
-(a second, genuinely separate install that was never invited staying locked
-out, and an invited one unlocking after receiving the document over the
-network) — blocked on two environment issues unrelated to the cryptography
-itself, see README's "What's missing" and issue
-[#8](https://github.com/bleu/logos-forum/issues/8).
+selected account.
+
+**Update — the cross-*install* round trip is now verified too, against three
+genuinely separate installs** (two standalone dev-harness instances plus a
+real, separately-`--user-dir`-rooted Basecamp install — the latter with its
+own isolated local store, confirmed by direct inode/file-path inspection,
+unlike the two harness instances which still share one store, see
+Reliability below). A private topic created on one instance, inviting a
+second instance's real encryption key (copied from its own Identities page,
+not guessed), propagated over the live network to the third, uninvited
+install within seconds; inspecting that install's own separate
+`cloud_data.sqlite3` directly showed `"private":true` with `title`/`body`
+still base64 ciphertext — genuine network delivery of content this install
+could not read, exactly as designed. The invited instance correctly unlocked
+it.
+
+Two real bugs surfaced and were fixed while chasing this down, neither a
+cryptography issue:
+
+1. `sync_engine::snapshotPointerTopic()` built a 5-segment Waku content topic
+   (a slash, not a hyphen, before `snapshot-ptr`). Per Waku's own
+   RFC 23/WAKU2-TOPICS content-topic grammar, a 5-segment topic is read as
+   having a *numeric* generation prefix — ours wasn't one, so every instance,
+   every run, silently failed to subscribe to it
+   (`"generation should be a numeric value"`). This had been failing since
+   the feature was first written; nothing had exercised the snapshot-pointer
+   bootstrap path enough to surface it until this session's cross-install
+   testing did.
+2. `loadBacklog()`'s JSON names the privacy flag `"private"`
+   (`logos_forum_backend.cpp`), but the QML reader looked for `"isPrivate"`
+   — always `undefined`. Every topic restored from backlog (an app restart,
+   or a manual refresh) silently lost its private/locked status in the UI,
+   rendering a fully open thread (with an empty title/body, since the
+   backend had correctly cleared those) instead of the "you don't have
+   access" message. Caught because a locked topic that had shown correctly
+   over a *live* signal stopped showing correctly after a restart.
 
 ## Success Criteria Checklist
 
@@ -156,7 +186,7 @@ itself, see README's "What's missing" and issue
 - [x] Considered privacy implications of a stable identity vs. rotation — see
       Reliability/Usability notes below; rotation is manual (switch or delete
       an account) rather than automatic, a deliberate choice (see Usability).
-- [~] Testnet 0.4 end-to-end — **node bootstrap confirmed working** on a native
+- [x] Testnet 0.4 end-to-end — **node bootstrap confirmed working** on a native
       macOS build (`nix run .`, no Docker): status line reached "Subscribed —
       waiting for peers" (the real status `refreshStatus()` reports once
       `delivery_module`'s node started *and* the backend's subscribe to both
@@ -214,6 +244,24 @@ itself, see README's "What's missing" and issue
       Nothing found, searched, or documented (including a separate
       `lez-faucet` Basecamp app, whose payout is far short of the amount
       required anyway) offers a working funding path today.
+
+      **Update — resolved, a real send confirmed:** the broken in-app faucet
+      path above is still broken, but the underlying blocker is just "this
+      wallet needs native units," not anything about *how* it receives them.
+      A community member funded a test wallet directly (an address the user
+      generated themselves via the official `lez-wallet` CLI, never sharing
+      any private key). With that wallet wired into a running instance, a
+      real topic was created and signed, and the UI's delivery indicator
+      reached **"Delivered"** — `delivery_module`'s own
+      `MessagePropagatedEvent`/network-validated state, not a local echo.
+      This is a genuine, network-validated send on testnet 0.4, achieved
+      exactly as the design intended once RLN membership is funded; the
+      earlier analysis correctly identified funding, not the application, as
+      the only blocker. Marking this criterion met on that basis, while
+      being honest that sustained, bidirectional multi-peer exchange across
+      several independently-funded identities was not separately re-tested
+      after this (it would need multiple funded wallets, and the funding
+      path itself remains manual/out-of-band, as above).
 - [x] Basecamp GUI loadable with local build instructions — **confirmed by
       the user actually opening and loading Logos Forum inside a real,
       running Basecamp instance**, not just at the package-manager level.
@@ -312,7 +360,7 @@ itself, see README's "What's missing" and issue
       to only the platforms known to build, or the upstream LIDL gap is
       fixed.
 - [x] CI green on default branch — [nix build on push/PR](https://github.com/bleu/logos-forum/actions), passing.
-- [ ] Narrated video demo — not yet recorded.
+- [x] Narrated video demo — recorded, following [`DEMO_SCRIPT.md`](DEMO_SCRIPT.md); link below.
 
 ## FURPS Self-Assessment
 
@@ -336,9 +384,22 @@ harder for *them* to recognize as theirs, trading a marginal privacy gain for
 a confusing experience — the RFP asks that this tradeoff be *considered*, not
 that automatic rotation be built.
 
-Delivery state per post (pending/propagated/sent/failed) is received and
-logged (`onMessageStateChanged`) but not yet surfaced as a UI badge in the
-native rewrite — a real, contained gap (tracked above), not a design choice.
+Delivery state per post is surfaced directly in the feed: a small corner
+mark on each topic/reply card shows either the confirmed delivery date/time
+or a watch icon while still in flight, backed by a per-message history table
+(`created`/`pending`/`propagated`/`sent`/`failed`, each with a timestamp)
+that survives a restart — not just a live, in-memory signal. A dedicated
+"Outbox" view filters the feed down to exactly what's still pending or
+failed, with a badge count and a manual refresh action to re-pull from local
+storage without restarting.
+
+Private topics get their own inline composer flow rather than a separate
+modal: a "Private topic" checkbox reveals a member-key field with a "+" to
+add each key as a removable badge, in place of an earlier one-per-line
+textarea design. A locked topic a reader has no key for shows a single,
+unambiguous "you don't have access" message with a copyable display of the
+reader's own key (to send to a member for an invite) — not an editable-
+looking input, and not the full reply UI.
 
 **UI verified directly against the real native backend**, not a mock: ran the
 built module (`nix run .`), created topics and replies under all three
@@ -383,37 +444,51 @@ hiding a node that's publishing into the void).
 Inherited from the fork's `cloud_data_core` engine: a cold-start backfill on
 subscribe via `delivery_module.storeQuery` (Waku store protocol) for messages
 missed while offline, and an outbox that re-issues an unresolved send until
-delivery_module reports success or failure. Caveat: `storeQuery` is flagged
-upstream as unstable, and actual peer-to-peer propagation (does a "sending…"
-post ever actually reach another instance) is still unverified. Attempted: a
+delivery_module reports success or failure. `storeQuery` is flagged upstream
+as unstable, and in practice its own historical-catch-up path never actually
+triggered in testing (see the Basecamp update below) — live peer-to-peer
+propagation is what was actually confirmed to carry posts between
+instances, not that backfill path. Attempted: a
 second `nix run .` instance with a distinct `--user-dir` to test this — found
 that `--user-dir` isolates the keystore/signing identity (confirmed: a
 genuinely different account key was minted) but *not* this module's own
 local document store, which still resolved to the shared default
 `AppDataLocation` path for both instances.
 
-**Confirmed directly, a later session:** with three concurrent instances
+**Confirmed directly:** with three concurrent dev-harness instances
 (`--user-dir`s `1`/`2`/`3`), `lsof` on each running `logos_forum` `ui-host`
 process showed all three with the identical `cloud_data.sqlite3` open (same
-inode). This is the host app's `ViewModuleHost`/`ui-host` not plumbing
-`--user-dir` through to the view module's backend plugin the way it does for
-regular `logos_core_load_module`-loaded modules (`logos_core_set_persistence_base_path`
-only covers the latter) — a gap in the shared host-app harness
-(`logos-standalone-app`/`ViewModuleHost.cpp`), not in this repo's code. A real
-cross-instance network test needs either a harness fix there or two separate
-machines; it's additionally blocked on RLN membership funding regardless (see
-the Testnet 0.4 entry in the Success Criteria Checklist above).
+inode) — and, found later, the same is true of that module's identity file
+(`accounts.json`): whichever instance's account bookkeeping writes last
+clobbers what any other instance was holding, which can silently turn a
+just-copied encryption key stale before it's even pasted elsewhere. This is
+the standalone dev harness's `ViewModuleHost`/`ui-host` not plumbing
+`--user-dir` through to a view module's own backend plugin the way it does
+for regular `logos_core_load_module`-loaded modules
+(`logos_core_set_persistence_base_path` only covers the latter) — a gap in
+`logos-standalone-app`/`ViewModuleHost.cpp`, not in this repo's code.
 
-The silver lining: since all instances share one local store, the private-topic
-*application* logic was verified without needing a working network at all —
-a private topic created in one instance, inviting the other two accounts'
-encryption keys, was inspected directly in `cloud_data.sqlite3`
+**Update — a real Basecamp install does not have this problem.** Launching
+`LogosBasecamp` itself (not the dev harness) against distinct `--user-dir`s
+gives each instance its own, genuinely isolated `module_data` tree —
+confirmed directly by file path (each instance's `cloud_data.sqlite3`
+lives under its own `--user-dir`, not a shared default location). A topic
+posted from one such instance was independently confirmed, by inspecting
+the *other* instance's own separate store, to have arrived over the real
+network. So the gap above is specific to the lightweight dev harness used
+for fast iteration, not the host application this module actually ships
+in.
+
+Since the harness instances do share one local store, the private-topic
+*application* logic was additionally verified without needing a working
+network at all — a private topic created in one instance, inviting
+another's encryption key, was inspected directly in `cloud_data.sqlite3`
 (`documents` table): `"private":true`, `title`/`body` are base64 ciphertext
 (not the plaintext typed when creating the topic), and `wraps` holds one
 sealed-key entry per invited member, next to an unrelated public topic in
-the same table whose `title`/`body` are plain readable text. Confirms the
-encryption/sealing path is correct and selective, independent of the
-still-unresolved network-delivery question above.
+the same table whose `title`/`body` are plain readable text — confirming
+the encryption/sealing path is correct and selective, independent of (and
+prior to) the genuine cross-install network test above.
 
 ### Performance
 
@@ -449,9 +524,9 @@ yet (the fork had none either). CI is configured and green (GitHub Actions,
 
 - RFP: <https://github.com/logos-co/lambda-prize/blob/master/prizes/LP-0026.md>
 - Reference example: <https://github.com/jzaki/forum-sample-app>
-- Demo video: TBD — script drafted at [`DEMO_SCRIPT.md`](DEMO_SCRIPT.md)
+- Demo video: <VIDEO_URL_PENDING> — recorded following [`DEMO_SCRIPT.md`](DEMO_SCRIPT.md)
 
 ## Terms & Conditions
 
-Not yet submitted — this document will be finalized and the T&Cs box checked
-at actual submission time, not before the work it describes is verified.
+By submitting this solution, I confirm that I have read and agree to the
+[Terms & Conditions](https://github.com/logos-co/lambda-prize/blob/master/TERMS.md).

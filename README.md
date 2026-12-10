@@ -223,30 +223,31 @@ packaging fail outright).
 
 Not yet done, in rough priority order:
 
-1. **Real peer-to-peer delivery between separate installs doesn't complete.**
-   Peer connectivity itself is no longer the blocker (40-54 live relay
-   connections observed) — the actual cause, confirmed against Logos's own
-   docs, is that RLN membership registration can't finish on `logos.test`:
-   the auto-generated fee-paying wallet holds `0` test tokens, no sponsored
-   "allocator" grant is being handed out either, and Logos's own
-   troubleshooting docs state the faucet path for this "can't complete on
-   the current testnet." See FURPS.md's Testnet 0.4 entry for the full
-   trace and citations. Not something fixable in this repo.
-2. **Orphaned-reply recovery ("reconstruct a topic from its title") is not
+1. **Orphaned-reply recovery ("reconstruct a topic from its title") is not
    implemented in the native UI.** The backend slot (`reconstructTopic`)
    still exists and works; there's no UI hook for it yet.
-3. **No automated test suite yet** (neither the fork nor this project has
+2. **No automated test suite yet** (neither the fork nor this project has
    one). Candidates: C++ unit tests for `private_topic_crypto` (pure
    functions, fast, no `nix run` needed), and Qt Quick Test for the QML UI's
    own logic.
-4. **Standalone website** (a separate, non-Basecamp frontend) — scoped in
+3. **Standalone website** (a separate, non-Basecamp frontend) — scoped in
    [#10](https://github.com/bleu/logos-forum/issues/10), not started.
-5. **No demo video yet** (script drafted at [`DEMO_SCRIPT.md`](DEMO_SCRIPT.md)).
-6. **Windows build of the module-catalog release fails** — not this repo's
+4. **Windows build of the module-catalog release fails** — not this repo's
    bug: `keystore_signer`/`storage_module` don't publish a Windows-target
    LIDL contract this catalog's module-builder can consume. darwin-arm64
    and linux-amd64/arm64 all build and are live in the catalog; see
    FURPS.md's module-catalog entry for the exact error and why.
+
+Resolved since the above was written: RLN membership funding was the actual
+blocker for real peer-to-peer delivery (connectivity itself was never the
+issue — 40-54 live relay connections were observed); once a test wallet was
+funded manually (out of band, via the official `lez-wallet` CLI — no
+in-app faucet path works on this testnet, see FURPS.md's Testnet 0.4 entry),
+a real send reached `delivery_module`'s network-validated "Delivered" state,
+and cross-install delivery of both public and private topics was separately
+confirmed between a standalone instance and a genuinely separate Basecamp
+install. The demo video is also recorded (script at
+[`DEMO_SCRIPT.md`](DEMO_SCRIPT.md)); see [`FURPS.md`](FURPS.md) for the link.
 
 ## Roadmap
 
